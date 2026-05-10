@@ -1,0 +1,13 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+const express_1 = require("express");
+const stockController_1 = require("../controllers/stockController");
+const router = (0, express_1.Router)();
+router.get('/', stockController_1.getAllStocks);
+router.get('/market/overview', stockController_1.getMarketOverview);
+router.get('/:symbol', stockController_1.getStockBySymbol);
+router.get('/:symbol/prices', stockController_1.getStockPrices);
+router.get('/:symbol/technicals', stockController_1.getTechnicals);
+router.get('/:symbol/fundamentals', stockController_1.getFundamentals);
+router.get('/:symbol/floorsheet', stockController_1.getFloorsheet);
+exports.default = router;
