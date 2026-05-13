@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
-import toast from 'react-hot-toast';
 
 const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || 'http://localhost:5001';
 
@@ -17,10 +16,11 @@ const useSocket = (): SocketState => {
 
   useEffect(() => {
     const s: Socket = io(SOCKET_URL, {
-      transports: ['websocket'],
+      transports: ['websocket', 'polling'],
       reconnection: true,
-      reconnectionAttempts: 5,
-      reconnectionDelay: 1000,
+      reconnectionAttempts: 10,
+      reconnectionDelay: 1500,
+      reconnectionDelayMax: 8000,
     });
 
     setSocket(s);
@@ -34,7 +34,6 @@ const useSocket = (): SocketState => {
     const handleDisconnect = () => {
       setIsConnected(false);
       setLatestAlert('Connection lost, reconnecting...');
-      toast.error('Connection lost, reconnecting...');
       console.warn('[socket] disconnected, attempting reconnect');
     };
 

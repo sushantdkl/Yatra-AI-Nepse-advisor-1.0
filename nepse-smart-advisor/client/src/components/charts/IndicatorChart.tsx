@@ -50,7 +50,7 @@ const IndicatorChart: React.FC<Props> = ({ prices, indicators }) => {
 
       <div className="h-40">
         <ResponsiveContainer width="100%" height="100%">
-          {view === 'RSI' && (
+          {view === 'RSI' ? (
             <LineChart data={data} margin={{ left: 0, right: 0, top: 10, bottom: 0 }}>
               <XAxis dataKey="date" hide />
               <YAxis domain={[0, 100]} tick={{ fontSize: 10, fill: '#9CA3AF' }} tickLine={false} />
@@ -62,9 +62,7 @@ const IndicatorChart: React.FC<Props> = ({ prices, indicators }) => {
               />
               <Line type="monotone" dataKey="rsi" stroke="#FACC15" dot={false} strokeWidth={1.5} />
             </LineChart>
-          )}
-
-          {view === 'MACD' && (
+          ) : view === 'MACD' ? (
             <BarChart data={data} margin={{ left: 0, right: 0, top: 10, bottom: 0 }}>
               <XAxis dataKey="date" hide />
               <YAxis tick={{ fontSize: 10, fill: '#9CA3AF' }} tickLine={false} />
@@ -76,9 +74,7 @@ const IndicatorChart: React.FC<Props> = ({ prices, indicators }) => {
               <Line type="monotone" dataKey="macd" stroke="#60A5FA" dot={false} strokeWidth={1.2} />
               <Line type="monotone" dataKey="macdSignal" stroke="#F97316" dot={false} strokeWidth={1.2} />
             </BarChart>
-          )}
-
-          {view === 'BOLLINGER' && (
+          ) : (
             <AreaChart data={data} margin={{ left: 0, right: 0, top: 10, bottom: 0 }}>
               <XAxis dataKey="date" hide />
               <YAxis tick={{ fontSize: 10, fill: '#9CA3AF' }} tickLine={false} />

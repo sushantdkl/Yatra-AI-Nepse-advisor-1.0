@@ -2,7 +2,10 @@ import { Server } from 'socket.io';
 import { Stock } from '../models/Stock';
 import { StockPrice } from '../models/StockPrice';
 import { Recommendation } from '../models/Recommendation';
-import { getNepseLiveMarket, getApiStatus } from '../services/nepseService';
+import { getNepseLiveMarket, getApiStatus, getKathmanduTimestamp, getNepseIndex, getNepseSummary } from '../services/nepseService';
+import { getPortfolioSummary } from '../services/portfolioService';
+import { getLeaderboard } from '../services/leaderboardService';
+import { getNepalOffsetDate, isMarketOpenNow, NEPAL_TIME_OFFSET_MINUTES } from '../services/marketData/providerUtils';
 
 
 
@@ -10,25 +13,7 @@ import { getNepseLiveMarket, getApiStatus } from '../services/nepseService';
 
 
 
- export const isMarketOpen = (): boolean => {
-   const now = new Date();
-   // Convert current time to Nepal Time (UTC+5:45)
-   const utcMillis = now.getTime() + now.getTimezoneOffset() * 60_000;
-   const nptOffsetMinutes = 5 * 60 + 45;
-   const nptDate = new Date(utcMillis + nptOffsetMinutes * 60_000);
- 
-   const day = nptDate.getUTCDay(); // 0 = Sunday, 6 = Saturday
-   if (day === 0 || day === 6) return false;
- 
-   const hours = nptDate.getUTCHours();
-   const minutes = nptDate.getUTCMinutes();
-   const minutesSinceMidnight = hours * 60 + minutes;
- 
-   // Market hours: 11:00 - 15:00 NPT
-   const openMinutes = 11 * 60;
-   const closeMinutes = 15 * 60;
-   return minutesSinceMidnight >= openMinutes && minutesSinceMidnight < closeMinutes;
- };
+ export const isMarketOpen = (): boolean => isMarketOpenNow();
  
  export const emitPriceUpdates = async (io: Server): Promise<void> => {
    // Get all active stocks and their latest price
@@ -95,59 +80,22 @@ import { getNepseLiveMarket, getApiStatus } from '../services/nepseService';
  export const emitMarketStatus = async (io: Server): Promise<void> => {
    const open = isMarketOpen();
  
-   // Simple synthetic index using average percent change of latest prices
-   const latestPrices = await StockPrice.aggregate([
-     { $sort: { date: -1 } },
-     { $group: { _id: '$symbol', doc: { $first: '$$ROOT' } } },
-   ]);
- 
-   let indexValue = 2000;
-   if (latestPrices.length) {
-     const avgChange =
-       latestPrices.reduce((sum, p) => sum + (p.doc.percentChange ?? 0), 0) /
-       latestPrices.length;
-     indexValue = Number((2000 * (1 + avgChange / 100)).toFixed(2));
-   }
- 
-   // Compute next market open time in NPT
-   const now = new Date();
-   const utcMillis = now.getTime() + now.getTimezoneOffset() * 60_000;
-   const nptOffsetMinutes = 5 * 60 + 45;
-   const nptNow = new Date(utcMillis + nptOffsetMinutes * 60_000);
- 
-   let day = nptNow.getUTCDay();
-   let year = nptNow.getUTCFullYear();
-   let month = nptNow.getUTCMonth();
-   let date = nptNow.getUTCDate();
- 
-   const advanceToNextWeekday = () => {
-     do {
-       const d = new Date(Date.UTC(year, month, date + 1));
-       year = d.getUTCFullYear();
-       month = d.getUTCMonth();
-       date = d.getUTCDate();
-       day = d.getUTCDay();
-     } while (day === 0 || day === 6);
-   };
- 
-   // If after close time, move to next weekday
-   const hours = nptNow.getUTCHours();
-   const minutes = nptNow.getUTCMinutes();
-   const minutesSinceMidnight = hours * 60 + minutes;
-   const closeMinutes = 15 * 60;
-   if (minutesSinceMidnight >= closeMinutes || day === 0 || day === 6) {
-     advanceToNextWeekday();
-   }
- 
-   const nextOpen = new Date(Date.UTC(year, month, date, 11 - 5, 0)); // 11:00 NPT
-   const nextOpenTime = new Date(
-     nextOpen.getTime() - nptOffsetMinutes * 60_000
-   ).toISOString();
+   const [indexResult, summaryResult] = await Promise.allSettled([getNepseIndex(), getNepseSummary()]);
+   const indexResponse = indexResult.status === 'fulfilled' ? indexResult.value : null;
+   const summaryResponse = summaryResult.status === 'fulfilled' ? summaryResult.value : null;
+   const firstIndex = Array.isArray(indexResponse?.data) ? (indexResponse.data as any[])[0] : null;
+   const summary = (summaryResponse?.data || {}) as any;
+   const indexValue = Number(firstIndex?.value ?? summary?.nepseIndex ?? 0);
+   const nextOpenTime = getNextMarketOpenTime();
  
    io.emit('marketStatus', {
      isOpen: open,
      nextOpenTime,
      indexValue,
+     indexChange: Number(firstIndex?.change ?? summary?.indexChange ?? 0),
+     indexChangePercent: Number(firstIndex?.changePercent ?? summary?.indexChangePercent ?? 0),
+     source: indexResponse?.source || summaryResponse?.source || 'unavailable',
+     provider: indexResponse?.provider || summaryResponse?.provider,
    });
  };
  
@@ -167,28 +115,65 @@ import { getNepseLiveMarket, getApiStatus } from '../services/nepseService';
  export const emitNepseLiveUpdate = async (io: Server): Promise<void> => {
    try {
      const result = await getNepseLiveMarket();
-     const apiStatus = getApiStatus();
+     const apiStatusResponse = getApiStatus();
+     const apiStatus = (apiStatusResponse.data || {}) as any;
 
      io.emit('nepse-live-update', {
        data: result.data || [],
        source: result.source,
+       provider: result.provider,
+       isLive: Boolean(result.isLive),
        timestamp: new Date().toISOString(),
+       lastUpdated: result.lastUpdated,
+       kathmanduTime: result.kathmanduTime || getKathmanduTimestamp(),
+       message: result.message,
        apiStatus,
      });
 
      // Emit API status
      io.emit('nepse-api-status', {
-       isHealthy: apiStatus.isHealthy,
+       isHealthy: Boolean(apiStatus.isHealthy),
        source: result.source,
+       provider: result.provider,
+       isLive: Boolean(result.isLive),
+       isMarketOpen: isMarketOpen(),
        timestamp: new Date().toISOString(),
+       lastUpdated: result.lastUpdated,
+       kathmanduTime: getKathmanduTimestamp(),
+       message: result.message,
      });
    } catch (error) {
      console.error('Error emitting NEPSE live update:', error);
      io.emit('nepse-api-status', {
        isHealthy: false,
        source: 'unavailable',
+       isMarketOpen: isMarketOpen(),
        timestamp: new Date().toISOString(),
+       kathmanduTime: getKathmanduTimestamp(),
      });
+   }
+ };
+
+ export const emitTradingUpdates = async (io: Server): Promise<void> => {
+   try {
+     const [portfolio, leaderboard] = await Promise.all([
+       getPortfolioSummary(),
+       getLeaderboard(undefined, 10),
+     ]);
+
+     io.emit('portfolio-update', {
+       data: portfolio,
+       timestamp: new Date().toISOString(),
+       kathmanduTime: getKathmanduTimestamp(),
+     });
+
+     io.emit('leaderboard-update', {
+       data: leaderboard,
+       timestamp: new Date().toISOString(),
+       kathmanduTime: getKathmanduTimestamp(),
+     });
+   } catch (error) {
+     console.error('Error emitting trading updates:', error);
    }
  };
  
@@ -204,12 +189,16 @@ import { getNepseLiveMarket, getApiStatus } from '../services/nepseService';
      void emitMarketStatus(io);
      void emitPriceUpdates(io);
      void emitNepseLiveUpdate(io);
+     void emitTradingUpdates(io);
 
      // Start NEPSE polling if this is the first client
      if (connectedClients === 1 && !nepseUpdateInterval) {
-       const pollInterval = parseInt(process.env.NEPSE_POLL_INTERVAL_SECONDS || '30', 10) * 1000;
+       const pollInterval =
+         parseInt(process.env.MARKET_POLL_INTERVAL_SECONDS || process.env.NEPSE_POLL_INTERVAL_SECONDS || '30', 10) *
+         1000;
        nepseUpdateInterval = setInterval(() => {
          void emitNepseLiveUpdate(io);
+         void emitTradingUpdates(io);
        }, pollInterval);
        console.log(`Started NEPSE polling every ${pollInterval}ms`);
      }
@@ -226,4 +215,35 @@ import { getNepseLiveMarket, getApiStatus } from '../services/nepseService';
        }
      });
    });
+ };
+
+ const getNextMarketOpenTime = (date = new Date()): string => {
+   const nptNow = getNepalOffsetDate(date);
+   let day = nptNow.getUTCDay();
+   let year = nptNow.getUTCFullYear();
+   let month = nptNow.getUTCMonth();
+   let dayOfMonth = nptNow.getUTCDate();
+   const minutesSinceMidnight = nptNow.getUTCHours() * 60 + nptNow.getUTCMinutes();
+   const openMinutes = 11 * 60;
+   const closeMinutes = 15 * 60;
+   const isWeekday = day >= 1 && day <= 5;
+
+   const advanceToNextWeekday = () => {
+     do {
+       const next = new Date(Date.UTC(year, month, dayOfMonth + 1));
+       year = next.getUTCFullYear();
+       month = next.getUTCMonth();
+       dayOfMonth = next.getUTCDate();
+       day = next.getUTCDay();
+     } while (day === 0 || day === 6);
+   };
+
+   if (!isWeekday || minutesSinceMidnight >= closeMinutes) {
+     advanceToNextWeekday();
+   } else if (minutesSinceMidnight >= openMinutes) {
+     advanceToNextWeekday();
+   }
+
+   const openInKathmanduWallTime = Date.UTC(year, month, dayOfMonth, 11, 0, 0);
+   return new Date(openInKathmanduWallTime - NEPAL_TIME_OFFSET_MINUTES * 60_000).toISOString();
  };

@@ -4,6 +4,13 @@ import { StockPrice } from '../models/StockPrice';
 import { Recommendation } from '../models/Recommendation';
 import { Floorsheet } from '../models/Floorsheet';
 import {
+  buildMarketOverview,
+  getReliableStockBySymbol,
+  getReliableStockList,
+  getStockHistoryFromMarketData,
+  rowToStockDto,
+} from '../services/marketDataService';
+import {
   calculateRSI,
   calculateMACD,
   calculateBollingerBands,
@@ -13,118 +20,177 @@ import {
 } from '../services/technicalAnalysis';
 import { analyzeFundamentals, generateFundamentalScore } from '../services/fundamentalAnalysis';
 
+const unavailableResponse = <T>(data: T, message: string, error?: unknown) => ({
+  success: false,
+  data,
+  source: 'unavailable',
+  provider: 'none',
+  isLive: false,
+  timestamp: new Date().toISOString(),
+  lastUpdated: new Date().toISOString(),
+  message,
+  error: error instanceof Error ? error.message : undefined,
+});
+
 export const getAllStocks = async (req: Request, res: Response) => {
   try {
-    const { sector, search, page = '1', limit = '20' } = req.query as Record<
+    const { sector, search, sortBy, page = '1', limit } = req.query as Record<
       string,
       string
     >;
 
-    const query: any = { isActive: true };
-    if (sector) query.sector = sector;
-    if (search) {
-      const regex = new RegExp(search, 'i');
-      query.$or = [{ symbol: regex }, { name: regex }];
-    }
-
     const pageNum = Math.max(parseInt(page, 10) || 1, 1);
-    const limitNum = Math.max(parseInt(limit, 10) || 20, 1);
-    const skip = (pageNum - 1) * limitNum;
-
-    const [stocks, total] = await Promise.all([
-      Stock.find(query).sort({ symbol: 1 }).skip(skip).limit(limitNum).lean(),
-      Stock.countDocuments(query),
-    ]);
-
-    const symbols = stocks.map((s) => s.symbol);
-    const latestPrices = await StockPrice.aggregate([
-      { $match: { symbol: { $in: symbols } } },
-      { $sort: { date: -1 } },
-      { $group: { _id: '$symbol', doc: { $first: '$$ROOT' } } },
-    ]);
-
-    const priceMap = new Map(latestPrices.map((p: any) => [p._id, p.doc]));
-
-    const data = stocks.map((s) => {
-      const latest = priceMap.get(s.symbol);
-      return {
-        ...s,
-        latestPrice: latest
-          ? {
-              close: latest.close,
-              percentChange: latest.percentChange,
-              volume: latest.volume,
-              turnover: latest.turnover,
-            }
-          : null,
-      };
+    const marketStocks = await getReliableStockList({
+      sector,
+      search,
+      sortBy,
     });
+    const total = marketStocks.rows.length;
+    const limitNum = limit ? Math.max(parseInt(limit, 10) || total, 1) : total;
+    const skip = (pageNum - 1) * limitNum;
+    const data = marketStocks.rows.slice(skip, skip + limitNum);
 
-    return res.json({ page: pageNum, limit: limitNum, total, data });
+    return res.json({
+      success: true,
+      page: pageNum,
+      limit: limitNum,
+      total,
+      data,
+      source: marketStocks.source,
+      provider: marketStocks.provider,
+      isLive: Boolean(marketStocks.isLive),
+      timestamp: marketStocks.timestamp,
+      lastUpdated: marketStocks.lastUpdated,
+      kathmanduTime: marketStocks.kathmanduTime,
+      message: marketStocks.message || 'Stocks loaded from market data service',
+    });
   } catch (err) {
     console.error(err);
     return res
       .status(500)
-      .json({ success: false, message: 'Failed to get stocks' });
+      .json(unavailableResponse([], 'Failed to get stocks', err));
   }
 };
 
 export const getStockBySymbol = async (req: Request, res: Response) => {
   try {
     const { symbol } = req.params;
-    const stock = await Stock.findOne({ symbol }).lean();
+    const upperSymbol = symbol.toUpperCase();
+    const marketStock = await getReliableStockBySymbol(upperSymbol).catch(() => null);
+    const stock = await Stock.findOne({ symbol: upperSymbol }).lean();
     if (!stock) {
-      return res
-        .status(404)
-        .json({ success: false, message: 'Stock not found' });
+      const fallbackStock = marketStock?.data ? rowToStockDto(marketStock.data) : null;
+      if (!fallbackStock) {
+        return res
+          .status(404)
+          .json(unavailableResponse(null, 'Stock not found'));
+      }
+
+      return res.json({
+        success: true,
+        data: {
+          stock: fallbackStock,
+          latestPrice: fallbackStock.latestPrice,
+          recommendation: null,
+        },
+        stock: fallbackStock,
+        latestPrice: fallbackStock.latestPrice,
+        recommendation: null,
+        source: marketStock?.source || 'unavailable',
+        provider: marketStock?.provider || 'none',
+        isLive: Boolean(marketStock?.isLive),
+        timestamp: marketStock?.timestamp || new Date().toISOString(),
+        lastUpdated: marketStock?.lastUpdated,
+        kathmanduTime: marketStock?.kathmanduTime,
+        message: marketStock?.message || `${upperSymbol} loaded from market data service`,
+      });
     }
 
-    const latestPrice = await StockPrice.findOne({ symbol })
+    const latestPrice = await StockPrice.findOne({ symbol: upperSymbol })
       .sort({ date: -1 })
       .lean();
 
     const recommendation = await Recommendation.findOne({
-      symbol,
+      symbol: upperSymbol,
       isActive: true,
     })
       .sort({ generatedAt: -1 })
       .lean();
 
-    return res.json({ stock, latestPrice, recommendation });
+    const source = marketStock?.source || 'cached';
+    const provider = String(marketStock?.provider || 'mongo_cache');
+    const isLive = Boolean(marketStock?.isLive);
+    const kathmanduTime = marketStock?.kathmanduTime;
+    const currentPrice = marketStock?.data?.ltp || latestPrice?.close || 0;
+
+    const payload = {
+      stock: {
+        ...stock,
+        currentPrice,
+        priceChange: marketStock?.data?.change ?? (stock as any).priceChange,
+        percentChange: marketStock?.data?.changePercent ?? (stock as any).percentChange,
+        volume: marketStock?.data?.volume ?? (stock as any).volume,
+      },
+      latestPrice: marketStock?.data
+        ? {
+            symbol: upperSymbol,
+            date: marketStock.data.lastUpdated || new Date().toISOString(),
+            open: marketStock.data.open,
+            high: marketStock.data.high,
+            low: marketStock.data.low,
+            close: marketStock.data.ltp,
+            volume: marketStock.data.volume,
+            turnover: marketStock.data.turnover,
+            priceChange: marketStock.data.change,
+            percentChange: marketStock.data.changePercent,
+          }
+        : latestPrice,
+      recommendation,
+    };
+
+    return res.json({
+      success: true,
+      data: payload,
+      stock: payload.stock,
+      latestPrice: payload.latestPrice,
+      recommendation,
+      source,
+      provider,
+      isLive,
+      timestamp: marketStock?.timestamp || new Date().toISOString(),
+      lastUpdated: marketStock?.lastUpdated || latestPrice?.date?.toISOString?.() || new Date().toISOString(),
+      kathmanduTime,
+      message: `${upperSymbol} loaded from ${provider}`,
+    });
   } catch (err) {
     console.error(err);
     return res
       .status(500)
-      .json({ success: false, message: 'Failed to get stock' });
+      .json(unavailableResponse(null, 'Failed to get stock', err));
   }
 };
 
 export const getStockPrices = async (req: Request, res: Response) => {
   try {
     const { symbol } = req.params;
-    const daysParam = Number(req.query.days || 30);
-    const days = Math.max(1, Math.min(daysParam, 365));
-
-    const prices = await StockPrice.find({ symbol })
-      .sort({ date: -1 })
-      .limit(days)
-      .lean();
-
-    if (!prices.length) {
-      return res
-        .status(404)
-        .json({ success: false, message: 'No price data available for symbol' });
-    }
-
-    // Return in chronological order for charting
-    prices.reverse();
-
-    return res.json(prices);
+    const upperSymbol = symbol.toUpperCase();
+    const marketHistory = await getStockHistoryFromMarketData(upperSymbol);
+    return res.json({
+      success: marketHistory.success,
+      data: marketHistory.data || [],
+      source: marketHistory.source,
+      provider: marketHistory.provider,
+      isLive: false,
+      timestamp: marketHistory.timestamp,
+      lastUpdated: marketHistory.lastUpdated,
+      kathmanduTime: marketHistory.kathmanduTime,
+      message: marketHistory.message || 'No cached price history is available yet',
+    });
   } catch (err) {
     console.error(err);
     return res
       .status(500)
-      .json({ success: false, message: 'Failed to get prices' });
+      .json(unavailableResponse([], 'Failed to get prices', err));
   }
 };
 
@@ -134,9 +200,16 @@ export const getTechnicals = async (req: Request, res: Response) => {
     const prices = await StockPrice.find({ symbol }).sort({ date: 1 }).lean();
 
     if (prices.length === 0) {
-      return res
-        .status(404)
-        .json({ success: false, message: 'No price data for symbol' });
+      return res.json({
+        rsi: 50,
+        macd: 0,
+        macdSignal: 0,
+        ma50: 0,
+        ma200: 0,
+        bollingerBands: { upper: 0, middle: 0, lower: 0 },
+        volumeMA: 0,
+        technicalScore: 50,
+      });
     }
 
     const closes = prices.map((p) => p.close);
@@ -212,78 +285,8 @@ const isMarketOpenNowNPT = (): boolean => {
 
 export const getMarketOverview = async (_req: Request, res: Response) => {
   try {
-    const latestPrices = await StockPrice.aggregate([
-      { $sort: { date: -1 } },
-      { $group: { _id: '$symbol', doc: { $first: '$$ROOT' } } },
-    ]);
-
-    if (!latestPrices.length) {
-      return res.json({
-        nepseIndex: 0,
-        indexChange: 0,
-        indexChangePercent: 0,
-        totalVolume: 0,
-        totalTurnover: 0,
-        totalTransactions: 0,
-        advancers: 0,
-        decliners: 0,
-        unchanged: 0,
-        topGainers: [],
-        topLosers: [],
-        mostActive: [],
-        isMarketOpen: isMarketOpenNowNPT(),
-      });
-    }
-
-    const docs = latestPrices.map((p: any) => p.doc);
-
-    const baseIndex = 2000;
-    const avgChange =
-      docs.reduce((sum, d) => sum + (d.percentChange || 0), 0) / docs.length;
-    const nepseIndex = baseIndex * (1 + avgChange / 100);
-    const indexChange = nepseIndex - baseIndex;
-    const indexChangePercent = (indexChange / baseIndex) * 100;
-
-    const totalVolume = docs.reduce((sum, d) => sum + (d.volume || 0), 0);
-    const totalTurnover = docs.reduce((sum, d) => sum + (d.turnover || 0), 0);
-    const totalTransactions = docs.reduce(
-      (sum, d) => sum + (d.transactions || 0),
-      0
-    );
-
-    const advancers = docs.filter((d) => (d.percentChange || 0) > 0).length;
-    const decliners = docs.filter((d) => (d.percentChange || 0) < 0).length;
-    const unchanged = docs.length - advancers - decliners;
-
-    const sortedByChangeDesc = [...docs].sort(
-      (a, b) => (b.percentChange || 0) - (a.percentChange || 0)
-    );
-    const sortedByChangeAsc = [...docs].sort(
-      (a, b) => (a.percentChange || 0) - (b.percentChange || 0)
-    );
-    const sortedByTurnoverDesc = [...docs].sort(
-      (a, b) => (b.turnover || 0) - (a.turnover || 0)
-    );
-
-    const topGainers = sortedByChangeDesc.slice(0, 5);
-    const topLosers = sortedByChangeAsc.slice(0, 5);
-    const mostActive = sortedByTurnoverDesc.slice(0, 5);
-
-    return res.json({
-      nepseIndex,
-      indexChange,
-      indexChangePercent,
-      totalVolume,
-      totalTurnover,
-      totalTransactions,
-      advancers,
-      decliners,
-      unchanged,
-      topGainers,
-      topLosers,
-      mostActive,
-      isMarketOpen: isMarketOpenNowNPT(),
-    });
+    const overview = await buildMarketOverview();
+    return res.json(overview);
   } catch (err) {
     console.error(err);
     return res

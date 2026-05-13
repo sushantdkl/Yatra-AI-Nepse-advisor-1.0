@@ -6,9 +6,13 @@ const Sidebar: React.FC = () => {
   const { marketOverview, recommendations } = useMarket();
 
   const top3 = recommendations.slice(0, 3);
+  const indexValue = Number(marketOverview?.nepseIndex ?? 0);
+  const hasIndex = Number.isFinite(indexValue) && indexValue > 0;
+  const indexChange = Number(marketOverview?.indexChange ?? 0);
+  const indexChangePercent = Number(marketOverview?.indexChangePercent ?? 0);
 
   return (
-    <aside className="hidden md:flex w-64 flex-col border-r border-white/10 bg-[#0B1520]">
+    <aside className="sticky top-24 hidden h-[calc(100vh-7rem)] w-64 shrink-0 flex-col overflow-y-auto border-r border-white/10 bg-[#0B1520] lg:flex">
       <div className="p-4 text-xs font-semibold text-gray-400 uppercase">Navigation</div>
       <nav className="px-2 space-y-1 text-sm">
         <NavLink
@@ -28,12 +32,68 @@ const Sidebar: React.FC = () => {
           Recommendations
         </NavLink>
         <NavLink
+          to="/ai-insights"
+          className={({ isActive }) =>
+            `block px-3 py-2 rounded-md hover:bg-white/5 ${isActive ? 'bg-white/10 text-accent' : 'text-gray-200'}`
+          }
+        >
+          AI Insights
+        </NavLink>
+        <NavLink
           to="/sectors"
           className={({ isActive }) =>
             `block px-3 py-2 rounded-md hover:bg-white/5 ${isActive ? 'bg-white/10 text-accent' : 'text-gray-200'}`
           }
         >
           Sectors
+        </NavLink>
+        <NavLink
+          to="/trading"
+          className={({ isActive }) =>
+            `block px-3 py-2 rounded-md hover:bg-white/5 ${isActive ? 'bg-white/10 text-accent' : 'text-gray-200'}`
+          }
+        >
+          Trading
+        </NavLink>
+        <NavLink
+          to="/trading-chart"
+          className={({ isActive }) =>
+            `block px-3 py-2 rounded-md hover:bg-white/5 ${isActive ? 'bg-white/10 text-accent' : 'text-gray-200'}`
+          }
+        >
+          Charts
+        </NavLink>
+        <NavLink
+          to="/news"
+          className={({ isActive }) =>
+            `block px-3 py-2 rounded-md hover:bg-white/5 ${isActive ? 'bg-white/10 text-accent' : 'text-gray-200'}`
+          }
+        >
+          News
+        </NavLink>
+        <NavLink
+          to="/portfolio"
+          className={({ isActive }) =>
+            `block px-3 py-2 rounded-md hover:bg-white/5 ${isActive ? 'bg-white/10 text-accent' : 'text-gray-200'}`
+          }
+        >
+          Portfolio
+        </NavLink>
+        <NavLink
+          to="/leaderboard"
+          className={({ isActive }) =>
+            `block px-3 py-2 rounded-md hover:bg-white/5 ${isActive ? 'bg-white/10 text-accent' : 'text-gray-200'}`
+          }
+        >
+          Leaderboard
+        </NavLink>
+        <NavLink
+          to="/competitions"
+          className={({ isActive }) =>
+            `block px-3 py-2 rounded-md hover:bg-white/5 ${isActive ? 'bg-white/10 text-accent' : 'text-gray-200'}`
+          }
+        >
+          Competitions
         </NavLink>
         <NavLink
           to="/watchlist"
@@ -52,15 +112,14 @@ const Sidebar: React.FC = () => {
           {marketOverview ? (
             <div>
               <div className="text-sm font-semibold">
-                {marketOverview.nepseIndex.toFixed(2)}
+                {hasIndex ? indexValue.toFixed(2) : '--'}
               </div>
               <div
                 className={`text-[11px] ${
-                  marketOverview.indexChange >= 0 ? 'text-emerald-300' : 'text-red-300'
+                  indexChange >= 0 ? 'text-emerald-300' : 'text-red-300'
                 }`}
               >
-                {marketOverview.indexChange.toFixed(2)} (
-                {marketOverview.indexChangePercent.toFixed(2)}%)
+                {hasIndex ? `${indexChange.toFixed(2)} (${indexChangePercent.toFixed(2)}%)` : 'Index unavailable'}
               </div>
             </div>
           ) : (

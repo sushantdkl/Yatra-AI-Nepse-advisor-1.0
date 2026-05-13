@@ -8,7 +8,10 @@ const defaultUser: User = {
   id: 'default-user',
   name: 'Demo User',
   email: 'demo@nepse.local',
-  preferences: {},
+  preferences: {
+    riskTolerance: 'medium',
+    preferredSectors: [],
+  },
 };
 
 const initialState: AuthState = {

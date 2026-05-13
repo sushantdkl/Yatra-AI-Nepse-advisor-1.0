@@ -1,0 +1,24 @@
+# Node
+node_modules/
+
+# Build output
+**/dist/
+**/build/
+
+# Env files
+.env
+**/.env
+
+# Logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+tmp-server-*.log
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Root npm lock (only if no root package.json)
+/package-lock.json

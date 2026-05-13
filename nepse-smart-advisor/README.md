@@ -1,46 +1,151 @@
-# Yatra — NEPSE AI Advisor, charting your journey
+# Yatra - NEPSE AI Advisor, Charting Your Journey
 
-Yatra is an AI-assisted stock analysis and recommendation dashboard for Nepal&apos;s NEPSE market. It ingests market data,
-runs technical and fundamental analysis, and surfaces real-time signals, institutional activity, and anomalies through
-a modern web interface.
+Yatra is an educational NEPSE market app.
+
+- Yatra V1: AI NEPSE advisor with dashboard, recommendations, watchlist, sectors, technical/fundamental analysis, and Socket.IO market updates.
+- Yatra V2: Yatra V1 plus a virtual NPR trading simulator with buy/sell orders, portfolio tracking, holdings, trade history, competitions, and leaderboard ranking.
+
+Yatra V2 keeps the existing `client/` and `server/` architecture. It does not copy the NEPSE Rocket app folder; it adapts the useful simulator ideas into Yatra's own models, services, controllers, routes, pages, and components.
+
+## Data Reliability
+
+Every market endpoint is source-labeled so fallback data is never presented as live data.
+
+Data flow:
+
+1. Scrape the public MeroLagani live market page from the Yatra backend: `https://merolagani.com/latestmarket.aspx`.
+2. Use Nepsetty only on demand for selected stock details and buy/sell price verification.
+3. Use NepseAlpha/Chukul only as optional backend enrichment scrapers; failures are non-fatal.
+4. If MeroLagani fails for whole-market data, try YONEPSE static JSON fallback.
+5. If network providers fail, use the cached MongoDB `MarketSnapshot`.
+6. If the cache is empty, use local development fallback data.
+7. Return `source` on every response: `live`, `cached`, `fallback`, or `unavailable`.
+8. Trading price labels may also use `practice` when a portfolio calculation must use an educational placeholder.
+
+Only MeroLagani whole-market rows and Nepsetty on-demand verification can be labeled `live`. YONEPSE and local development data are labeled `fallback`, and MongoDB snapshots are labeled `cached`, so fallback data is never shown as live market data.
+
+The React client only calls Yatra backend routes such as `/api/nepse/live`, `/api/stocks`, and `/api/stocks/:symbol/prices`. Provider URLs and API mapping are kept inside the server-side market data providers.
+
+Example response:
+
+```json
+{
+  "success": true,
+  "data": [],
+  "source": "cached",
+  "provider": "mongo_cache",
+  "isLive": false,
+  "lastUpdated": "2026-05-11T00:00:00.000Z",
+  "timestamp": "2026-05-11T00:00:00.000Z",
+  "kathmanduTime": "May 11, 2026, 12:00:00 AM",
+  "message": "Loaded market data from MongoDB cache"
+}
+```
+
+MeroLagani HTML parsing is isolated in `server/src/services/marketData/MeroLaganiLiveProvider.ts`. If its public table markup changes, adapt that provider only.
+
+## Virtual Trading
+
+The simulator uses virtual NPR only.
+
+- Default virtual balance: Rs. 1,000,000
+- Buy/sell stocks through `/api/trades`
+- Symbol validation uses Yatra's market data service
+- Trade price uses latest market price from live, cached, fallback, or practice source
+- Buying is blocked when balance is insufficient
+- Selling is blocked when shares owned are insufficient
+- Holdings track quantity, average buy price, realized P/L, and unrealized P/L
+
+## Portfolio
+
+The portfolio API calculates:
+
+- cash balance
+- holdings value
+- total portfolio value
+- realized profit/loss
+- unrealized profit/loss
+- total return percentage
+- per-holding price source
+
+## Competitions And Leaderboard
+
+Competitions are virtual trading leagues. Users can create competitions, join them, and compare virtual portfolio returns on the leaderboard.
+
+Ranking is based on portfolio return percentage, not real money.
+
+## AI Insights
+
+Yatra keeps the recommendation engine and adds clearer educational explanations:
+
+- confidence score
+- risk score
+- technical and fundamental score context
+- educational disclaimer
+- dashboard AI market summary
 
 ## Tech Stack
 
 - Client: React 18, TypeScript, Vite, Tailwind CSS, Recharts, React Router, Socket.IO client, react-hot-toast
 - Server: Node.js, Express, TypeScript, MongoDB, Mongoose, Socket.IO, node-cron
-- Data Source: NEPSE API (https://nepseapi.surajrimal.dev) - Unofficial API for educational use
+- Market data: backend-only MeroLagani live-page scrape first, Nepsetty on-demand stock verification, optional NepseAlpha/Chukul enrichment, YONEPSE JSON fallback, MongoDB snapshot cache, and local fallback development data
 
-## Getting Started
+## Environment Variables
 
-### Prerequisites
-
-- Node.js 18+
-- npm
-- MongoDB running locally (e.g. `mongodb://localhost:27017`)
-- Internet connection (to fetch live NEPSE data)
-
-### Installation & Running
-
-#### 1. Clone and setup
+Server `.env`:
 
 ```bash
-git clone <your-repo-url>
-cd nepse-smart-advisor
+PORT=5001
+NODE_ENV=development
+MONGODB_URI=mongodb://localhost:27017/nepse-advisor
+CLIENT_URL=http://localhost:5173,http://localhost:5176,http://localhost:5178
+
+MARKET_DATA_PROVIDER=merolagani
+MEROLAGANI_LIVE_URL=https://merolagani.com/latestmarket.aspx
+NEPSETTY_API_BASE_URL=https://nepsetty.kokomo.workers.dev
+YONEPSE_BASE_URL=https://shubhamnpk.github.io/yonepse/data
+ENABLE_MARKET_FALLBACK=true
+ENABLE_SCRAPER_PROVIDERS=true
+MARKET_CACHE_TTL_SECONDS=30
+MARKET_POLL_INTERVAL_SECONDS=30
+MARKET_TIMEZONE=Asia/Kathmandu
+
+STARTING_BALANCE_NPR=1000000
+DEFAULT_TRADER_USER_ID=demo-trader
+DEFAULT_TRADER_DISPLAY_NAME=Yatra Demo Trader
 ```
 
-#### 2. Setup server
+Client `.env`:
+
+```bash
+VITE_API_URL=http://localhost:5001/api
+VITE_SOCKET_URL=http://localhost:5001
+```
+
+## How To Run
+
+Install and run the server:
 
 ```bash
 cd server
 npm install
-cp .env.example .env
-npm run seed
 npm run dev
 ```
 
-The API will start on `http://localhost:5001` by default.
+Yatra backend fetches the MeroLagani live market page directly:
 
-#### 3. Setup client (new terminal)
+```bash
+MEROLAGANI_LIVE_URL=https://merolagani.com/latestmarket.aspx
+```
+
+Optional seed:
+
+```bash
+cd server
+npm run seed
+```
+
+Install and run the client in another terminal:
 
 ```bash
 cd client
@@ -48,177 +153,100 @@ npm install
 npm run dev
 ```
 
-The frontend typically runs on `http://localhost:5173`.
-
-#### 4. Open browser
-
-Visit:
+Open:
 
 ```text
 http://localhost:5173
 ```
 
-## Default Test Account
+## API Routes
 
-- Email: `demo@nepse.local`
-- Password: `demo123`
+Existing routes are preserved:
 
-No authentication is currently required to use the application. All features are accessible immediately.
+- `GET /api/health`
+- `GET /api/stocks`
+- `GET /api/stocks/market/overview`
+- `GET /api/stocks/:symbol`
+- `GET /api/stocks/:symbol/prices`
+- `GET /api/stocks/:symbol/technicals`
+- `GET /api/stocks/:symbol/fundamentals`
+- `GET /api/recommendations`
+- `GET /api/recommendations/top`
+- `GET /api/recommendations/:symbol`
+- `GET /api/sectors`
+- `GET /api/watchlist`
+- `POST /api/watchlist`
+- `DELETE /api/watchlist/:symbol`
+- `GET /api/nepse/health`
+- `GET /api/nepse/summary`
+- `GET /api/nepse/live`
+- `GET /api/nepse/price-volume`
+- `GET /api/nepse/top-gainers`
+- `GET /api/nepse/top-losers`
+- `GET /api/nepse/companies`
+- `GET /api/nepse/index`
+- `GET /api/nepse/validate/:symbol`
+- `GET /api/nepse/suggestions/:symbol`
+- `GET /api/nepse/status`
 
-## Environment Variables
+Yatra V2 routes:
 
-### Backend (.env)
-
-```bash
-# Server
-PORT=5001
-NODE_ENV=development
-
-# Database
-MONGODB_URI=mongodb://localhost:27017/nepse-advisor
-
-# CORS
-CLIENT_URL=http://localhost:5173,http://localhost:5176,http://localhost:5178
-
-# Market Hours (Nepal Time)
-MARKET_OPEN_HOUR=11
-MARKET_CLOSE_HOUR=15
-
-# NEPSE API Configuration
-NEPSE_REST_BASE_URL=https://nepseapi.surajrimal.dev
-NEPSE_WS_URL=wss://nepseapiws.surajrimal.dev/
-NEPSE_CACHE_TTL_SECONDS=30
-NEPSE_POLL_INTERVAL_SECONDS=30
-
-# Enable fallback mock data when live API is unavailable (default: false)
-ENABLE_MOCK_NEPSE_DATA=false
-```
-
-## API Documentation
-
-Base URL (development): `http://localhost:5001/api`
-
-### Health & System
-
-- `GET /api/health` – Server health check
-
-### NEPSE Real-Time Data
-
-All NEPSE endpoints call the official NEPSE API (https://nepseapi.surajrimal.dev) and cache results for 30 seconds:
-
-- `GET /api/nepse/health` – NEPSE API health status
-- `GET /api/nepse/summary` – Market summary (index, volume, value)
-- `GET /api/nepse/live` – Live market data for all stocks
-- `GET /api/nepse/price-volume` – Price and volume data
-- `GET /api/nepse/top-gainers` – Top performing stocks
-- `GET /api/nepse/top-losers` – Worst performing stocks
-- `GET /api/nepse/companies` – List of all companies
-- `GET /api/nepse/index` – NEPSE index details
-- `GET /api/nepse/validate/:symbol` – Validate a stock symbol
-- `GET /api/nepse/suggestions/:symbol` – Get symbol suggestions
-- `GET /api/nepse/status` – API cache and health status
-
-**Response Format:**
-```json
-{
-  "success": true,
-  "data": { ... },
-  "source": "live|cached|fallback|unavailable",
-  "timestamp": "2024-05-10T12:30:00.000Z"
-}
-```
-
-### Local Stock Data
-
-- `GET /api/stocks` – List stocks with technical/fundamental data
-- `GET /api/stocks/:symbol` – Single stock with history
-- `GET /api/stocks/:symbol/prices` – Price history
-- `GET /api/stocks/:symbol/technicals` – Technical indicators
-- `GET /api/stocks/:symbol/fundamentals` – Fundamental analysis
-- `GET /api/stocks/market/overview` – Market overview
-
-### Recommendations
-
-- `GET /api/recommendations` – All buy/sell signals
-- `GET /api/recommendations/top` – Top confidence recommendations
-- `GET /api/recommendations/:symbol` – Signal for specific stock
-
-### Watchlist
-
-- `GET /api/watchlist` – User watchlist
-- `POST /api/watchlist` – Add symbol
-- `DELETE /api/watchlist/:symbol` – Remove symbol
-
-### Sectors
-
-- `GET /api/sectors` – All sectors
-- `GET /api/sectors/:sector/stocks` – Stocks in sector
+- `POST /api/trades/buy`
+- `POST /api/trades/sell`
+- `GET /api/trades/history`
+- `GET /api/portfolio`
+- `GET /api/portfolio/performance`
+- `GET /api/leaderboard`
+- `GET /api/competitions`
+- `POST /api/competitions`
+- `POST /api/competitions/:id/join`
 
 ## Real-Time Updates
 
-The application uses Socket.IO for real-time market updates:
+Socket.IO events:
 
-### Client Listeners
+- `nepse-live-update`
+- `nepse-api-status`
+- `priceUpdate`
+- `portfolio-update`
+- `leaderboard-update`
+- `marketStatus`
+- `newRecommendation`
+- `institutionalAlert`
+- `anomalyAlert`
 
-- `nepse-live-update` – New NEPSE market data (polls every 30 seconds)
-- `nepse-api-status` – API status change
-- `priceUpdate` – Stock price updates
-- `newRecommendation` – New analysis signals
-- `marketStatus` – Market open/close status
-- `institutionalAlert` – Institutional activity
-- `anomalyAlert` – Unusual market activity
+The server polls market data using `MARKET_POLL_INTERVAL_SECONDS` and includes `MARKET_TIMEZONE` last-updated time in source-aware payloads.
 
 ## Project Structure
 
 ```text
 nepse-smart-advisor/
-	README.md
-	client/
-		src/
-			components/
-				layout/        # Navbar, sidebar, layout shell
-				dashboard/     # Dashboard widgets (overview, feeds, cards)
-				charts/        # Recharts-based price/volume/indicator charts
-				stocks/        # Stock-specific components
-				ui/            # Reusable UI primitives (skeletons, badges, etc.)
-			context/         # Market context providers (includes NEPSE status)
-			hooks/           # Custom hooks (stocks, recommendations, socket)
-			pages/           # Route pages (Home, Dashboard, Stocks, etc.)
-			services/        # API clients (includes nepseAPI)
-			utils/           # Formatters and indicator helpers
-	server/
-		src/
-			models/         # Mongoose models (User, Stock, Watchlist, etc.)
-			controllers/    # Express controllers (includes nepseController)
-			routes/         # API routes (includes nepse.ts)
-			services/       # Analysis engines and nepseService for live data
-			data/           # Fallback mock data (mockNepseData.ts)
-			scrapers/       # External data fetchers
-			seeds/          # Seed scripts
-			scheduler/      # Cron jobs
-			socket/         # Socket.IO handlers (emits nepse-live-update events)
+  client/
+    src/
+      components/
+        dashboard/
+        layout/
+        stocks/
+        trading/
+        ui/
+      context/
+      hooks/
+      pages/
+      services/
+      utils/
+  server/
+    src/
+      controllers/
+      data/
+      dtos/
+      models/
+      repositories/
+      routes/
+      scheduler/
+      services/
+      socket/
 ```
 
----
+## Disclaimer
 
-## Important Notes
-
-### NEPSE API Disclaimer
-
-This application uses an **unofficial NEPSE API** provided by https://nepseapi.surajrimal.dev for educational and non-commercial purposes only.
-
-- **No Guarantee:** The API has no guaranteed uptime, accuracy, or data consistency
-- **Educational Use:** Intended for learning and research only
-- **Not for Trading:** Do not use for actual investment decisions without verification
-- **Terms:** Comply with the API provider's terms of service
-
-### Data Accuracy
-
-- Real-time data is cached for 30 seconds to reduce API load
-- Data may be delayed or stale during market outages
-- Always verify critical data with official NEPSE sources
-
----
-
-This project is intended for educational and research purposes only. It is **not** investment advice. Always perform
-your own research and consider your risk tolerance before making any investment decisions.
+Yatra is for education and research only. It is not investment advice. MeroLagani scraping, Nepsetty, optional enrichment scrapers, and YONEPSE are unofficial/free data sources for educational testing. Licensed NEPSE market data should replace these providers before production use. The virtual trading simulator uses practice money only. Always verify market data with official NEPSE sources before making real financial decisions.

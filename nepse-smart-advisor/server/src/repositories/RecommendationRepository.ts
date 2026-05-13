@@ -29,7 +29,7 @@ export class RecommendationRepository extends BaseRepository<IRecommendation> {
       .find(filter)
       .sort({ confidence: -1 })
       .limit(limit)
-      .lean();
+      .lean() as unknown as IRecommendation[];
   }
 
   /**

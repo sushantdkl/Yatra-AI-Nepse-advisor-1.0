@@ -2,7 +2,7 @@ import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Stock, Recommendation } from '../../types';
 import { useMarket } from '../../context/MarketContext';
-import { formatPrice, formatPercent, getSignalColor, getSignalLabel } from '../../utils/formatters';
+import { formatNumber, formatPrice, formatPercent, getSignalColor, getSignalLabel } from '../../utils/formatters';
 
 interface Props {
   stock: Stock;

@@ -17,7 +17,7 @@ export class StockPriceRepository extends BaseRepository<IStockPrice> {
     return this.model
       .findOne({ symbol: symbol.toUpperCase() })
       .sort({ date: -1 })
-      .lean();
+      .lean() as unknown as IStockPrice | null;
   }
 
   /**
@@ -36,7 +36,7 @@ export class StockPriceRepository extends BaseRepository<IStockPrice> {
         date: { $gte: cutoffDate },
       })
       .sort({ date: 1 })
-      .lean();
+      .lean() as unknown as IStockPrice[];
   }
 
   /**
@@ -54,7 +54,7 @@ export class StockPriceRepository extends BaseRepository<IStockPrice> {
         },
       },
       { $replaceRoot: { newRoot: '$doc' } },
-    ]);
+    ]) as unknown as IStockPrice[];
   }
 
   /**
@@ -71,7 +71,7 @@ export class StockPriceRepository extends BaseRepository<IStockPrice> {
       })
       .select('date open high low close volume')
       .sort({ date: 1 })
-      .lean();
+      .lean() as unknown as IStockPrice[];
   }
 
   /**

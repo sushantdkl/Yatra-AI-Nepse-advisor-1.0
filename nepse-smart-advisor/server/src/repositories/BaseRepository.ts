@@ -14,21 +14,21 @@ export abstract class BaseRepository<T extends Document> {
    * Find all documents
    */
   async findAll(filter: FilterQuery<T> = {}): Promise<T[]> {
-    return this.model.find(filter).lean();
+    return this.model.find(filter).lean() as unknown as T[];
   }
 
   /**
    * Find one document by filter
    */
   async findOne(filter: FilterQuery<T>): Promise<T | null> {
-    return this.model.findOne(filter).lean();
+    return this.model.findOne(filter).lean() as unknown as T | null;
   }
 
   /**
    * Find document by ID
    */
   async findById(id: string): Promise<T | null> {
-    return this.model.findById(id).lean();
+    return this.model.findById(id).lean() as unknown as T | null;
   }
 
   /**
@@ -47,14 +47,14 @@ export abstract class BaseRepository<T extends Document> {
     update: UpdateQuery<T>,
     options = { new: true }
   ): Promise<T | null> {
-    return this.model.findOneAndUpdate(filter, update, options).lean();
+    return this.model.findOneAndUpdate(filter, update, options).lean() as unknown as T | null;
   }
 
   /**
    * Update document by ID
    */
   async updateById(id: string, update: UpdateQuery<T>): Promise<T | null> {
-    return this.model.findByIdAndUpdate(id, update, { new: true }).lean();
+    return this.model.findByIdAndUpdate(id, update, { new: true }).lean() as unknown as T | null;
   }
 
   /**
@@ -95,7 +95,7 @@ export abstract class BaseRepository<T extends Document> {
       .sort(sort)
       .skip(skip)
       .limit(limit)
-      .lean();
+      .lean() as unknown as T[];
     const total = await this.count(filter);
     const pages = Math.ceil(total / limit);
 
@@ -106,7 +106,7 @@ export abstract class BaseRepository<T extends Document> {
    * Bulk insert
    */
   async insertMany(documents: Partial<T>[]): Promise<T[]> {
-    return this.model.insertMany(documents);
+    return this.model.insertMany(documents) as unknown as T[];
   }
 
   /**

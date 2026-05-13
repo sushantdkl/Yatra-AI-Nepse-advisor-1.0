@@ -32,7 +32,7 @@ export class StockRepository extends BaseRepository<IStock> {
       .find()
       .sort({ marketCap: -1 })
       .limit(limit)
-      .lean();
+      .lean() as unknown as IStock[];
   }
 
   /**
@@ -72,6 +72,6 @@ export class StockRepository extends BaseRepository<IStock> {
           _id: 0,
         },
       },
-    ]);
+    ]) as unknown as { sector: string; count: number }[];
   }
 }

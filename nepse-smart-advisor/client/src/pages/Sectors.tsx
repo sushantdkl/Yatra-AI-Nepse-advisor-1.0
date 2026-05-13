@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { sectorAPI } from '../services/api';
 import { useMarket } from '../context/MarketContext';
 import { Sector, Stock } from '../types';
 import { formatNumber, formatPercent } from '../utils/formatters';
 import StockCard from '../components/stocks/StockCard';
 import { Banknote, Bolt, ShieldHalf, Factory, Building2, LineChart } from 'lucide-react';
+import StateCard from '../components/ui/StateCard';
 
 interface SectorSummary {
   name: string;
@@ -24,16 +26,26 @@ const SectorsPage: React.FC = () => {
   const { stocks, marketOverview } = useMarket();
   const [summaries, setSummaries] = useState<SectorSummary[]>([]);
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     const load = async () => {
-      const data = await sectorAPI.getAll();
-      setSummaries(
-        data.map((s: any) => ({
-          name: s._id as string,
-          count: s.count as number,
-        }))
-      );
+      setLoading(true);
+      setError(null);
+      try {
+        const data = await sectorAPI.getAll();
+        setSummaries(
+          data.map((s: any) => ({
+            name: (s.name || s._id || s.sector || 'Other') as string,
+            count: Number(s.stockCount || s.count || 0),
+          }))
+        );
+      } catch (err: any) {
+        setError(err?.response?.data?.message || 'Unable to load sectors');
+      } finally {
+        setLoading(false);
+      }
     };
     load();
   }, []);
@@ -69,6 +81,12 @@ const SectorsPage: React.FC = () => {
           Compare performance across NEPSE sectors and drill into the strongest names in each bucket.
         </p>
       </div>
+
+      {error && <StateCard tone="error" title="Sectors unavailable" message={error} />}
+      {loading && <div className="h-48 rounded-xl bg-white/5 animate-pulse" />}
+      {!loading && summaries.length === 0 && !error && (
+        <StateCard title="No sectors found" message="Yatra has not received sector data yet." />
+      )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-sm">
         {summaries.map((s) => {
@@ -109,7 +127,13 @@ const SectorsPage: React.FC = () => {
               <div className="flex items-center justify-between text-[11px] text-gray-400">
                 <span>Top stock</span>
                 <span className="text-gray-200 font-medium">
-                  {top ? top.symbol : '—'}
+                  {top ? (
+                    <Link to={`/stocks/${top.symbol}`} className="hover:text-accent">
+                      {top.symbol}
+                    </Link>
+                  ) : (
+                    '-'
+                  )}
                 </span>
               </div>
 

@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useMarket } from '../context/MarketContext';
 import { Recommendation, Sector, Signal } from '../types';
 import { formatPrice, formatPercent, getSignalColor, getSignalLabel } from '../utils/formatters';
+import MiniSparkline from '../components/charts/MiniSparkline';
 
 type SortBy = 'CONFIDENCE' | 'SECTOR' | 'NEWEST';
 
@@ -11,9 +12,13 @@ const ALL_SECTORS: (Sector | 'All')[] = [
   'Banking',
   'Hydropower',
   'Insurance',
+  'Commercial Bank',
+  'Life Insurance',
+  'Non-Life Insurance',
   'Finance',
   'Microfinance',
   'Manufacturing',
+  'Others',
 ];
 
 interface RecommendationCardProps {
@@ -23,6 +28,12 @@ interface RecommendationCardProps {
 }
 
 const RecommendationCard: React.FC<RecommendationCardProps> = React.memo(({ rec, isTopPick, onClick }) => {
+  const riskScore = rec.riskScore ?? Math.max(0, 100 - rec.confidenceScore);
+  const technicalScore = rec.technicalScore ?? 50;
+  const fundamentalScore = rec.fundamentalScore ?? 50;
+  const currentPrice = rec.currentPrice ?? 0;
+  const targetPrice = rec.targetPrice ?? currentPrice;
+
   return (
     <button
       onClick={onClick}
@@ -48,8 +59,8 @@ const RecommendationCard: React.FC<RecommendationCardProps> = React.memo(({ rec,
       </div>
 
       <div className="flex justify-between text-[11px] text-gray-300">
-        <span>Current: {formatPrice(rec.currentPrice)}</span>
-        <span>Target: {formatPrice(rec.targetPrice)}</span>
+        <span>Current: {formatPrice(currentPrice)}</span>
+        <span>Target: {formatPrice(targetPrice)}</span>
       </div>
 
       <div className="space-y-1">
@@ -64,7 +75,7 @@ const RecommendationCard: React.FC<RecommendationCardProps> = React.memo(({ rec,
 
       <div className="flex justify-between text-[11px] text-gray-400">
         <span>
-          Tech {rec.technicalScore.toFixed(0)} · Fund {rec.fundamentalScore.toFixed(0)}
+          Tech {technicalScore.toFixed(0)} / Fund {fundamentalScore.toFixed(0)}
         </span>
         {rec.institutionalActivity && (
           <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-300 text-[10px] border border-emerald-400/40">
@@ -73,7 +84,26 @@ const RecommendationCard: React.FC<RecommendationCardProps> = React.memo(({ rec,
         )}
       </div>
 
-      <p className="text-[11px] text-gray-300 line-clamp-3">{rec.reasoning}</p>
+      <div className="space-y-1">
+        <div className="flex justify-between text-[11px] text-gray-400">
+          <span>Risk score</span>
+          <span>{riskScore.toFixed(0)}%</span>
+        </div>
+        <div className="h-1.5 rounded-full bg-white/5 overflow-hidden">
+          <div className="h-full bg-amber-400" style={{ width: `${Math.min(100, riskScore)}%` }} />
+        </div>
+      </div>
+
+      <MiniSparkline
+        values={[currentPrice, (currentPrice + targetPrice) / 2, targetPrice].filter((value) => value > 0)}
+        positive={targetPrice >= currentPrice}
+        height={44}
+      />
+
+      <p className="text-[11px] text-gray-300 line-clamp-3">
+        <span className="text-slate-400">Explanation: </span>
+        {rec.reasoning || rec.insightTitle || 'Yatra generated this local educational insight from current market data.'}
+      </p>
     </button>
   );
 });
@@ -121,14 +151,14 @@ const RecommendationsPage: React.FC = () => {
         <h1 className="text-lg font-semibold">Recommendations</h1>
         <p className="text-xs text-gray-400 mt-1 max-w-2xl">
           Signals combine technical indicators, fundamental strength and inferred institutional flows. Use them as a
-          decision aid alongside your own research and risk profile.
+          decision aid alongside your own research and risk profile. Educational only, not financial advice.
         </p>
       </div>
 
       <div className="flex flex-col gap-3 text-xs bg-[#050B12] border border-white/10 rounded-xl p-3">
         <div className="flex flex-wrap gap-3 items-center">
           <div className="flex flex-wrap gap-1">
-            {(['ALL', 'STRONG_BUY', 'BUY', 'HOLD', 'SELL', 'STRONG_SELL'] as (Signal | 'ALL')[]).map((s) => (
+            {(['ALL', 'STRONG_BUY', 'BUY', 'HOLD', 'WATCH', 'SELL', 'STRONG_SELL'] as (Signal | 'ALL')[]).map((s) => (
               <button
                 key={s}
                 onClick={() => setSignal(s)}

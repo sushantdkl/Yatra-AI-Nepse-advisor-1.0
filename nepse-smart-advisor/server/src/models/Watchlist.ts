@@ -9,6 +9,8 @@ export interface IWatchlistItem extends Document {
   targetSellPrice?: number;
 }
 
+export type IWatchlist = IWatchlistItem;
+
 const WatchlistSchema = new Schema<IWatchlistItem>({
   userId: { type: String, required: true },
   symbol: { type: String, required: true },

@@ -1,7 +1,7 @@
 import { Schema, model, Document } from 'mongoose';
 import { Sector } from './Stock';
 
-export type Signal = 'STRONG_BUY' | 'BUY' | 'HOLD' | 'SELL' | 'STRONG_SELL';
+export type Signal = 'STRONG_BUY' | 'BUY' | 'HOLD' | 'WATCH' | 'SELL' | 'STRONG_SELL';
 
 export interface RecommendationIndicators {
   rsi?: number;
@@ -30,6 +30,7 @@ export interface IRecommendation extends Document {
   confidenceScore: number;
   currentPrice?: number;
   targetPrice?: number;
+  riskScore?: number;
   technicalScore?: number;
   fundamentalScore?: number;
   institutionalActivity: boolean;
@@ -47,12 +48,13 @@ const RecommendationSchema = new Schema<IRecommendation>({
   sector: { type: String },
   signal: {
     type: String,
-    enum: ['STRONG_BUY', 'BUY', 'HOLD', 'SELL', 'STRONG_SELL'],
+    enum: ['STRONG_BUY', 'BUY', 'HOLD', 'WATCH', 'SELL', 'STRONG_SELL'],
     required: true,
   },
   confidenceScore: { type: Number, min: 0, max: 100 },
   currentPrice: { type: Number },
   targetPrice: { type: Number },
+  riskScore: { type: Number, min: 0, max: 100 },
   technicalScore: { type: Number },
   fundamentalScore: { type: Number },
   institutionalActivity: { type: Boolean, default: false },

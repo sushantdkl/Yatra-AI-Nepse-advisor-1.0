@@ -11,6 +11,12 @@ import recommendationRouter from './routes/recommendations';
 import sectorRouter from './routes/sectors';
 import watchlistRouter from './routes/watchlist';
 import nepseRouter from './routes/nepse';
+import marketRouter from './routes/market';
+import tradeRouter from './routes/trades';
+import portfolioRouter from './routes/portfolio';
+import competitionRouter from './routes/competitions';
+import leaderboardRouter from './routes/leaderboard';
+import newsRouter from './routes/news';
 import { errorHandler } from './middleware/errorHandler';
 import { initializeSocket } from './socket/marketSocket';
 import { startScheduler } from './scheduler/marketScheduler';
@@ -49,6 +55,12 @@ app.use('/api/recommendations', recommendationRouter);
 app.use('/api/sectors', sectorRouter);
 app.use('/api/watchlist', watchlistRouter);
 app.use('/api/nepse', nepseRouter);
+app.use('/api/market', marketRouter);
+app.use('/api/trades', tradeRouter);
+app.use('/api/portfolio', portfolioRouter);
+app.use('/api/competitions', competitionRouter);
+app.use('/api/leaderboard', leaderboardRouter);
+app.use('/api/news', newsRouter);
 
 app.get('/api/health', (_req, res) => {
 	res.json({
@@ -74,11 +86,16 @@ const start = async () => {
 	console.log('   ✅ MongoDB connected successfully');
 
 	// NEPSE Configuration
-	console.log('\n🌍 NEPSE API Configuration:');
-	console.log(`   Base URL: ${process.env.NEPSE_REST_BASE_URL || 'https://nepseapi.surajrimal.dev'}`);
-	console.log(`   Cache TTL: ${process.env.NEPSE_CACHE_TTL_SECONDS || '30'}s`);
-	console.log(`   Polling Interval: ${process.env.NEPSE_POLL_INTERVAL_SECONDS || '30'}s`);
-	console.log(`   Mock Data Fallback: ${process.env.ENABLE_MOCK_NEPSE_DATA === 'true' ? 'ENABLED' : 'DISABLED'}`);
+	console.log('\n🌍 Market Data Configuration:');
+	console.log(`   Provider: ${process.env.MARKET_DATA_PROVIDER || 'merolagani'}`);
+	console.log(`   MeroLagani live page: ${process.env.MEROLAGANI_LIVE_URL || 'https://merolagani.com/latestmarket.aspx'}`);
+	console.log(`   Nepsetty on-demand stock lookup: ${process.env.NEPSETTY_API_BASE_URL || 'https://nepsetty.kokomo.workers.dev'}`);
+	console.log(`   YONEPSE JSON fallback: ${process.env.YONEPSE_BASE_URL || 'https://shubhamnpk.github.io/yonepse/data'}`);
+	console.log(`   Enrichment scrapers: ${(process.env.ENABLE_SCRAPER_PROVIDERS || 'true') !== 'false' ? 'ENABLED' : 'DISABLED'}`);
+	console.log(`   Cache TTL: ${process.env.MARKET_CACHE_TTL_SECONDS || process.env.NEPSE_CACHE_TTL_SECONDS || '30'}s`);
+	console.log(`   Polling Interval: ${process.env.MARKET_POLL_INTERVAL_SECONDS || process.env.NEPSE_POLL_INTERVAL_SECONDS || '30'}s`);
+	console.log(`   Timezone: ${process.env.MARKET_TIMEZONE || 'Asia/Kathmandu'}`);
+	console.log(`   Fallbacks: ${(process.env.ENABLE_MARKET_FALLBACK || 'true') !== 'false' ? 'ENABLED' : 'DISABLED'}`);
 
 	// CORS Configuration
 	console.log('\n🔐 CORS Configuration:');

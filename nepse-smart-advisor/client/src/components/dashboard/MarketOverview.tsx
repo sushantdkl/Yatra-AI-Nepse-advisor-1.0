@@ -2,9 +2,10 @@ import React, { useMemo } from 'react';
 import { useMarket } from '../../context/MarketContext';
 import { formatNumber, formatCrore, formatPercent } from '../../utils/formatters';
 import { TrendingUp, Activity, ArrowUpRight, ArrowDownRight, Banknote, BarChart3 } from 'lucide-react';
+import MarketSourceBadge from '../ui/MarketSourceBadge';
 
 const MarketOverview: React.FC = () => {
-  const { marketOverview, loading } = useMarket();
+  const { marketOverview, loading, nepseDataSource, nepseProvider, nepseLastUpdate } = useMarket();
 
   const overview = marketOverview;
 
@@ -17,9 +18,22 @@ const MarketOverview: React.FC = () => {
     const indexChangePercent = Number((overview as any).indexChangePercent ?? 0);
     const totalVolume = Number((overview as any).totalVolume ?? 0);
     const totalTurnover = Number((overview as any).totalTurnover ?? 0);
+    const totalTransactions = (overview as any).totalTransactions;
     const advancers = Number((overview as any).advancers ?? 0);
     const decliners = Number((overview as any).decliners ?? 0);
     const mostActive = Array.isArray((overview as any).mostActive) ? (overview as any).mostActive : [];
+    const hasNepseIndex = Number.isFinite(nepseIndex) && nepseIndex > 0;
+    const indexSource = String((overview as any).indexSource || 'unavailable');
+    const indexProvider = String((overview as any).indexProvider || 'provider');
+    const indexSourceLabel = `${indexSource.toUpperCase()}${indexProvider ? ` via ${indexProvider}` : ''}`;
+    const volumeLabel = (overview as any).volumeEstimated ? 'Estimated from live rows' : 'Exact';
+    const turnoverLabel = (overview as any).turnoverEstimated ? 'Estimated from live rows' : 'Exact';
+    const transactionLabel =
+      totalTransactions === undefined || totalTransactions === null
+        ? 'Unavailable from provider'
+        : (overview as any).transactionsEstimated
+        ? 'Estimated from live rows'
+        : 'Exact';
 
     const indexChangeColor =
     indexChange > 0 ? 'text-emerald-400' : indexChange < 0 ? 'text-red-400' : 'text-gray-200';
@@ -29,24 +43,26 @@ const MarketOverview: React.FC = () => {
       key: 'index',
       label: 'NEPSE Index',
       icon: <TrendingUp className="w-4 h-4 text-sky-300" />,
-      primary: nepseIndex.toFixed(2),
-      secondary: `${formatPercent(indexChangePercent)} (${indexChange.toFixed(2)})`,
-      secondaryClass: indexChangeColor,
+      primary: hasNepseIndex ? nepseIndex.toFixed(2) : '--',
+      secondary: hasNepseIndex
+        ? `${formatPercent(indexChangePercent)} (${indexChange.toFixed(2)}) - ${indexSourceLabel}`
+        : 'Index unavailable from current provider',
+      secondaryClass: hasNepseIndex ? indexChangeColor : 'text-amber-300',
     },
     {
       key: 'volume',
       label: 'Total Volume',
       icon: <Activity className="w-4 h-4 text-emerald-300" />,
-      primary: formatNumber(totalVolume),
-      secondary: 'Shares traded',
+      primary: totalVolume > 0 ? formatNumber(totalVolume) : 'N/A',
+      secondary: volumeLabel,
       secondaryClass: 'text-slate-400',
     },
     {
       key: 'turnover',
       label: 'Total Turnover',
       icon: <Banknote className="w-4 h-4 text-amber-300" />,
-      primary: formatCrore(totalTurnover),
-      secondary: 'In NPR crores',
+      primary: totalTurnover > 0 ? formatCrore(totalTurnover) : 'N/A',
+      secondary: turnoverLabel,
       secondaryClass: 'text-slate-400',
     },
     {
@@ -69,9 +85,9 @@ const MarketOverview: React.FC = () => {
       key: 'transactions',
       label: 'Transactions',
       icon: <BarChart3 className="w-4 h-4 text-purple-300" />,
-      primary: formatNumber((overview as any).totalTransactions ?? mostActive.length * 1000),
-      secondary: 'Estimated trades',
-      secondaryClass: 'text-slate-400',
+      primary: totalTransactions === undefined || totalTransactions === null ? 'N/A' : formatNumber(totalTransactions),
+      secondary: transactionLabel,
+      secondaryClass: totalTransactions === undefined || totalTransactions === null ? 'text-amber-300' : 'text-slate-400',
     },
     ];
   },
@@ -87,17 +103,27 @@ const MarketOverview: React.FC = () => {
       <div className="flex items-center justify-between gap-3">
         <div>
           <h1 className="text-sm font-semibold text-slate-100">Market Overview</h1>
-          <p className="text-[11px] text-slate-400">Live snapshot of NEPSE performance today</p>
+          <p className="text-[11px] text-slate-400">
+            Source-labeled NEPSE snapshot
+            {marketOverview?.kathmanduTime || nepseLastUpdate ? ` - ${marketOverview?.kathmanduTime || nepseLastUpdate}` : ''}
+          </p>
         </div>
-        <div
-          className={`px-3 py-1 rounded-full text-[11px] font-semibold border flex items-center gap-1.5 shadow-sm ${
-            overview.isMarketOpen
-              ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
-              : 'border-red-500/40 bg-red-500/10 text-red-300'
-          }`}
-        >
-          <span className="w-2 h-2 rounded-full bg-current animate-pulse" />
-          {overview.isMarketOpen ? 'MARKET OPEN' : 'MARKET CLOSED'}
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <MarketSourceBadge
+            source={marketOverview?.source || nepseDataSource}
+            provider={marketOverview?.provider || nepseProvider}
+            lastUpdated={marketOverview?.kathmanduTime}
+          />
+          <div
+            className={`px-3 py-1 rounded-full text-[11px] font-semibold border flex items-center gap-1.5 shadow-sm ${
+              overview.isMarketOpen
+                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                : 'border-red-500/40 bg-red-500/10 text-red-300'
+            }`}
+          >
+            <span className="w-2 h-2 rounded-full bg-current animate-pulse" />
+            {overview.isMarketOpen ? 'MARKET OPEN' : 'MARKET CLOSED'}
+          </div>
         </div>
       </div>
 

@@ -6,6 +6,7 @@ import {
   getPriceVolume,
   getTopGainers,
   getTopLosers,
+  getTopTurnovers,
   getCompanies,
   getIndex,
   validateSymbol,
@@ -23,6 +24,7 @@ router.get('/live', getLiveMarket);
 router.get('/price-volume', getPriceVolume);
 router.get('/top-gainers', getTopGainers);
 router.get('/top-losers', getTopLosers);
+router.get('/top-turnovers', getTopTurnovers);
 router.get('/companies', getCompanies);
 router.get('/index', getIndex);
 router.get('/validate/:symbol', validateSymbol);

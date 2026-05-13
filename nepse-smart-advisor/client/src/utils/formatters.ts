@@ -54,6 +54,8 @@ export const getSignalColor = (signal: string): string => {
       return 'border border-emerald-400 text-emerald-300';
     case 'HOLD':
       return 'bg-amber-500/20 text-amber-300';
+    case 'WATCH':
+      return 'border border-sky-400 text-sky-300';
     case 'SELL':
       return 'bg-orange-500/20 text-orange-300';
     case 'STRONG_SELL':
@@ -71,6 +73,8 @@ export const getSignalLabel = (signal: string): string => {
       return 'Buy';
     case 'HOLD':
       return 'Hold';
+    case 'WATCH':
+      return 'Watch';
     case 'SELL':
       return 'Sell';
     case 'STRONG_SELL':

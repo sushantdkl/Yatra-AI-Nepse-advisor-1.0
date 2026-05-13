@@ -1,10 +1,15 @@
 import axios, { AxiosError } from 'axios';
 import {
   AuthState,
+  Competition,
+  LeaderboardRow,
   MarketOverview,
+  NewsItem,
+  PortfolioSummary,
   Recommendation,
   Stock,
   StockPrice,
+  Trade,
 } from '../types';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5001/api';
@@ -29,18 +34,18 @@ api.interceptors.response.use(
 // Stock API
 
 export const stockAPI = {
-  async getAll(params?: { sector?: string; search?: string; page?: number; limit?: number }): Promise<Stock[]> {
+  async getAll(params?: { sector?: string; search?: string; sortBy?: string; page?: number; limit?: number }): Promise<Stock[]> {
     const res = await api.get('/stocks', { params });
     return res.data.data ?? res.data;
   },
-  async getBySymbol(symbol: string): Promise<{ stock: Stock; latestPrice?: StockPrice; recommendation?: Recommendation }>
+  async getBySymbol(symbol: string): Promise<{ stock: Stock; latestPrice?: StockPrice | null; recommendation?: Recommendation | null; source?: any; provider?: string; kathmanduTime?: string; lastUpdated?: string; timestamp?: string }>
   {
     const res = await api.get(`/stocks/${symbol}`);
     return res.data;
   },
   async getPrices(symbol: string, days?: number): Promise<StockPrice[]> {
     const res = await api.get(`/stocks/${symbol}/prices`, { params: days ? { days } : undefined });
-    return res.data;
+    return res.data.data ?? res.data;
   },
   async getTechnicals(symbol: string): Promise<any> {
     const res = await api.get(`/stocks/${symbol}/technicals`);
@@ -53,6 +58,69 @@ export const stockAPI = {
   async getMarketOverview(): Promise<MarketOverview> {
     const res = await api.get('/stocks/market/overview');
     return res.data;
+  },
+};
+
+// Virtual trading API
+
+export const tradingAPI = {
+  async buy(symbol: string, quantity: number): Promise<{ trade: Trade; portfolio: PortfolioSummary; priceSource: string; message?: string }> {
+    const res = await api.post('/trades/buy', { symbol, quantity });
+    return res.data;
+  },
+  async sell(symbol: string, quantity: number): Promise<{ trade: Trade; portfolio: PortfolioSummary; priceSource: string; message?: string }> {
+    const res = await api.post('/trades/sell', { symbol, quantity });
+    return res.data;
+  },
+  async history(limit?: number): Promise<Trade[]> {
+    const res = await api.get('/trades/history', { params: limit ? { limit } : undefined });
+    return res.data.data ?? res.data;
+  },
+};
+
+export const portfolioAPI = {
+  async get(): Promise<PortfolioSummary> {
+    const res = await api.get('/portfolio');
+    return res.data.data ?? res.data;
+  },
+  async performance(): Promise<PortfolioSummary> {
+    const res = await api.get('/portfolio/performance');
+    return res.data.data ?? res.data;
+  },
+};
+
+export const leaderboardAPI = {
+  async get(params?: { competitionId?: string; limit?: number }): Promise<LeaderboardRow[]> {
+    const res = await api.get('/leaderboard', { params });
+    return res.data.data ?? res.data;
+  },
+};
+
+export const competitionAPI = {
+  async getAll(): Promise<Competition[]> {
+    const res = await api.get('/competitions');
+    return res.data.data ?? res.data;
+  },
+  async create(payload: { name: string; description?: string; startsAt?: string; endsAt?: string; startingBalance?: number }): Promise<Competition> {
+    const res = await api.post('/competitions', payload);
+    return res.data.data ?? res.data;
+  },
+  async join(id: string): Promise<Competition> {
+    const res = await api.post(`/competitions/${id}/join`);
+    return res.data.data ?? res.data;
+  },
+};
+
+export const newsAPI = {
+  async getAll(): Promise<{ items: NewsItem[]; source: string; provider?: string; lastUpdated?: string; message?: string }> {
+    const res = await api.get('/news');
+    return {
+      items: res.data.data ?? [],
+      source: res.data.source || 'unavailable',
+      provider: res.data.provider,
+      lastUpdated: res.data.lastUpdated || res.data.timestamp,
+      message: res.data.message,
+    };
   },
 };
 
@@ -171,6 +239,16 @@ export const nepseAPI = {
       return res.data;
     } catch (error) {
       console.error('NEPSE top losers fetch failed:', error);
+      throw error;
+    }
+  },
+
+  async getTopTurnovers(): Promise<any> {
+    try {
+      const res = await api.get('/nepse/top-turnovers');
+      return res.data;
+    } catch (error) {
+      console.error('NEPSE top turnovers fetch failed:', error);
       throw error;
     }
   },

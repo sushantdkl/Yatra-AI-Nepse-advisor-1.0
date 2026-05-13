@@ -13,12 +13,20 @@ const seed = async () => {
     await connectDB();
     console.log('Connected to MongoDB for seeding');
 
-    console.log('Fetching real-time data from live sources (no mock fallback)');
-    await populateDatabase();
-    console.log('Real-time stock data populated');
+    console.log('Populating market data through provider chain');
+    try {
+      await populateDatabase();
+      console.log('Stock data populated');
+    } catch (error) {
+      console.warn('Stock data population failed, but seed will continue:', error);
+    }
 
-    await generateAllRecommendations();
-    console.log('Recommendations generated for all stocks');
+    try {
+      await generateAllRecommendations();
+      console.log('Recommendations generated for all stocks');
+    } catch (error) {
+      console.warn('Recommendation generation failed, but seed will continue:', error);
+    }
 
     // Demo user and watchlist
     let demoUser = await User.findOne({ email: 'demo@nepse.com' });

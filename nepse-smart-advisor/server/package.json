@@ -4,10 +4,10 @@
   "main": "dist/app.js",
   "types": "dist/app.d.ts",
   "scripts": {
-  "dev": "nodemon --exec ts-node src/app.ts --watch src",
-    "build": "tsc",
+    "dev": "node ./node_modules/nodemon/bin/nodemon.js --exec \"node ./node_modules/ts-node/dist/bin.js\" src/app.ts --watch src",
+    "build": "node ./node_modules/typescript/bin/tsc",
     "start": "node dist/app.js",
-    "seed": "ts-node src/seeds/seedData.ts"
+    "seed": "node ./node_modules/ts-node/dist/bin.js src/seeds/seedData.ts"
   },
   "dependencies": {
     "axios": "^1.7.7",

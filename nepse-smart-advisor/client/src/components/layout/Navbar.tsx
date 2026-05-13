@@ -70,7 +70,7 @@ const Navbar: React.FC = () => {
             : 'NEPSE Market is CLOSED - Outside trading hours. You can still explore data and signals.'}
         </div>
       )}
-      <div className="max-w-6xl mx-auto flex items-center justify-between px-4 py-2 md:py-3">
+      <div className="max-w-7xl mx-auto flex items-center justify-between px-4 py-2 md:py-3">
         <Link to="/" className="flex items-center gap-2">
           <div className="flex flex-col leading-tight">
             <span className="text-accent font-bold text-xl">Yatra</span>
@@ -80,7 +80,7 @@ const Navbar: React.FC = () => {
           </div>
         </Link>
         <button
-          className="md:hidden inline-flex items-center justify-center p-2 rounded hover:bg-white/10"
+          className="xl:hidden inline-flex items-center justify-center p-2 rounded hover:bg-white/10 focus:outline-none focus:ring-2 focus:ring-accent"
           onClick={() => setOpen((v) => !v)}
         >
           <span className="sr-only">Toggle menu</span>
@@ -89,7 +89,7 @@ const Navbar: React.FC = () => {
             <span className="block w-6 h-0.5 bg-white" />
           </div>
         </button>
-        <nav className="hidden md:flex items-center gap-4 text-sm">
+        <nav className="hidden xl:flex items-center gap-4 text-sm">
           <NavLink to="/" className={({ isActive }) => (isActive ? 'text-accent' : 'text-gray-300')}>
             Home
           </NavLink>
@@ -104,6 +104,24 @@ const Navbar: React.FC = () => {
           </NavLink>
           <NavLink to="/watchlist" className={({ isActive }) => (isActive ? 'text-accent' : 'text-gray-300')}>
             Watchlist
+          </NavLink>
+          <NavLink to="/trading" className={({ isActive }) => (isActive ? 'text-accent' : 'text-gray-300')}>
+            Trading
+          </NavLink>
+          <NavLink to="/trading-chart" className={({ isActive }) => (isActive ? 'text-accent' : 'text-gray-300')}>
+            Charts
+          </NavLink>
+          <NavLink to="/news" className={({ isActive }) => (isActive ? 'text-accent' : 'text-gray-300')}>
+            News
+          </NavLink>
+          <NavLink to="/portfolio" className={({ isActive }) => (isActive ? 'text-accent' : 'text-gray-300')}>
+            Portfolio
+          </NavLink>
+          <NavLink to="/leaderboard" className={({ isActive }) => (isActive ? 'text-accent' : 'text-gray-300')}>
+            Leaderboard
+          </NavLink>
+          <NavLink to="/competitions" className={({ isActive }) => (isActive ? 'text-accent' : 'text-gray-300')}>
+            Competitions
           </NavLink>
           <NavLink to="/profile" className={({ isActive }) => (isActive ? 'text-accent' : 'text-gray-300')}>
             Profile
@@ -227,7 +245,7 @@ const Navbar: React.FC = () => {
         </nav>
       </div>
       {open && (
-        <div className="md:hidden border-t border-white/10 bg-[#0D1B2A] px-4 pb-4 space-y-2">
+        <div className="xl:hidden border-t border-white/10 bg-[#0D1B2A] px-4 pb-4 space-y-2">
           <NavLink to="/" onClick={() => setOpen(false)} className="block py-1 text-gray-200">
             Home
           </NavLink>
@@ -242,6 +260,24 @@ const Navbar: React.FC = () => {
           </NavLink>
           <NavLink to="/watchlist" onClick={() => setOpen(false)} className="block py-1 text-gray-200">
             Watchlist
+          </NavLink>
+          <NavLink to="/trading" onClick={() => setOpen(false)} className="block py-1 text-gray-200">
+            Trading
+          </NavLink>
+          <NavLink to="/trading-chart" onClick={() => setOpen(false)} className="block py-1 text-gray-200">
+            Charts
+          </NavLink>
+          <NavLink to="/news" onClick={() => setOpen(false)} className="block py-1 text-gray-200">
+            News
+          </NavLink>
+          <NavLink to="/portfolio" onClick={() => setOpen(false)} className="block py-1 text-gray-200">
+            Portfolio
+          </NavLink>
+          <NavLink to="/leaderboard" onClick={() => setOpen(false)} className="block py-1 text-gray-200">
+            Leaderboard
+          </NavLink>
+          <NavLink to="/competitions" onClick={() => setOpen(false)} className="block py-1 text-gray-200">
+            Competitions
           </NavLink>
           <NavLink to="/profile" onClick={() => setOpen(false)} className="block py-1 text-gray-200">
             Profile

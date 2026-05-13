@@ -1,7 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useMarket } from '../context/MarketContext';
-import { Recommendation, Stock } from '../types';
+import { LeaderboardRow, NewsItem, PortfolioSummary, Recommendation, Stock } from '../types';
 import MarketOverview from '../components/dashboard/MarketOverview';
+import PortfolioSummaryCard from '../components/trading/PortfolioSummaryCard';
+import MarketSourceBadge from '../components/ui/MarketSourceBadge';
+import { leaderboardAPI, nepseAPI, newsAPI, portfolioAPI } from '../services/api';
+import MiniSparkline from '../components/charts/MiniSparkline';
 
 type TabId = 'watchlist' | 'fundamentals' | 'signals' | 'allocation' | 'pnl';
 
@@ -14,12 +19,50 @@ const TABS: { id: TabId; label: string }[] = [
 ];
 
 type SliderState = Record<string, number>;
+type MarketIndexRow = {
+  name: string;
+  value: number;
+  change: number;
+  changePercent: number;
+  source?: string;
+  provider?: string;
+};
 
 const Dashboard: React.FC = () => {
-  const { stocks, recommendations, marketOverview, loading, error } = useMarket();
+  const { stocks, recommendations, marketOverview, loading, error, nepseProvider } = useMarket();
   const [activeTab, setActiveTab] = useState<TabId>('watchlist');
   const [capital, setCapital] = useState<number>(40000);
   const [sliders, setSliders] = useState<SliderState>({});
+  const [portfolio, setPortfolio] = useState<PortfolioSummary | null>(null);
+  const [leaderboardPreview, setLeaderboardPreview] = useState<LeaderboardRow[]>([]);
+  const [indices, setIndices] = useState<MarketIndexRow[]>([]);
+  const [indexMeta, setIndexMeta] = useState<{ source?: string; provider?: string; indexSource?: string } | null>(null);
+  const [newsPreview, setNewsPreview] = useState<NewsItem[]>([]);
+
+  useEffect(() => {
+    const loadV2Cards = async () => {
+      try {
+        const [portfolioRes, leaderboardRes, indexRes, newsRes] = await Promise.all([
+          portfolioAPI.get(),
+          leaderboardAPI.get({ limit: 3 }),
+          nepseAPI.getIndex().catch(() => null),
+          newsAPI.getAll().catch(() => null),
+        ]);
+        setPortfolio(portfolioRes);
+        setLeaderboardPreview(leaderboardRes);
+        setIndices(Array.isArray(indexRes?.data) ? indexRes.data : []);
+        setIndexMeta(indexRes ? { source: indexRes.source, provider: indexRes.provider, indexSource: indexRes.meta?.indexSource } : null);
+        setNewsPreview(newsRes?.items?.slice(0, 5) || []);
+      } catch {
+        setPortfolio(null);
+        setLeaderboardPreview([]);
+        setIndices([]);
+        setIndexMeta(null);
+        setNewsPreview([]);
+      }
+    };
+    void loadV2Cards();
+  }, []);
 
   // Base universe: most active or fallback to all stocks
   const focusStocks = useMemo<Stock[]>(
@@ -114,6 +157,22 @@ const Dashboard: React.FC = () => {
     return { realistic, best, worst };
   }, [pnlBySymbol, stockWithRec, unitsBySymbol]);
 
+  const aiMarketSummary = useMemo(() => {
+    if (!marketOverview) return 'Yatra is waiting for enough market data to summarize the session.';
+    const indexChangePercent = marketOverview.indexChangePercent ?? 0;
+    const direction =
+      indexChangePercent > 0
+        ? 'positive'
+        : indexChangePercent < 0
+        ? 'defensive'
+        : 'mixed';
+    const breadth =
+      marketOverview.advancers >= marketOverview.decliners
+        ? 'advancers are leading breadth'
+        : 'decliners are pressuring breadth';
+    return `Yatra reads the current session as ${direction}: ${breadth}, with ${marketOverview.topGainers?.[0]?.symbol || 'top movers'} driving the watchlist focus.`;
+  }, [marketOverview]);
+
   if (loading && !stocks.length) {
     return (
       <div className="space-y-4">
@@ -139,6 +198,128 @@ const Dashboard: React.FC = () => {
   return (
     <div className="space-y-6">
       <MarketOverview />
+
+      <PortfolioSummaryCard portfolio={portfolio} />
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+        <section className="rounded-xl border border-white/10 bg-[#050816] p-4 text-xs">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-50">AI Market Summary</h2>
+              <p className="mt-2 leading-relaxed text-slate-300">{aiMarketSummary}</p>
+            </div>
+            <MarketSourceBadge
+              source={marketOverview?.source}
+              provider={marketOverview?.provider || nepseProvider}
+              lastUpdated={marketOverview?.kathmanduTime}
+            />
+          </div>
+        </section>
+        <section className="rounded-xl border border-white/10 bg-[#050816] p-4 text-xs">
+          <h2 className="text-sm font-semibold text-slate-50">Top Gainers / Losers</h2>
+          <div className="mt-3 grid grid-cols-2 gap-3">
+            <div className="space-y-1">
+              {(marketOverview?.topGainers || []).slice(0, 3).map((stock) => (
+                <Link key={stock.symbol} to={`/stocks/${stock.symbol}`} className="flex justify-between gap-2 text-emerald-300 hover:text-emerald-200">
+                  <span>{stock.symbol}</span>
+                  <span className="w-16"><MiniSparkline values={[stock.latestPrice?.open || stock.currentPrice || 0, stock.currentPrice || stock.latestPrice?.close || 0]} positive /></span>
+                  <span>{(stock.percentChange || 0).toFixed(2)}%</span>
+                </Link>
+              ))}
+            </div>
+            <div className="space-y-1">
+              {(marketOverview?.topLosers || []).slice(0, 3).map((stock) => (
+                <Link key={stock.symbol} to={`/stocks/${stock.symbol}`} className="flex justify-between gap-2 text-red-300 hover:text-red-200">
+                  <span>{stock.symbol}</span>
+                  <span className="w-16"><MiniSparkline values={[stock.latestPrice?.open || stock.currentPrice || 0, stock.currentPrice || stock.latestPrice?.close || 0]} positive={false} /></span>
+                  <span>{(stock.percentChange || 0).toFixed(2)}%</span>
+                </Link>
+              ))}
+            </div>
+          </div>
+        </section>
+        <section className="rounded-xl border border-white/10 bg-[#050816] p-4 text-xs">
+          <h2 className="text-sm font-semibold text-slate-50">Competition Ranking Preview</h2>
+          <div className="mt-3 space-y-2">
+            {leaderboardPreview.length ? (
+              leaderboardPreview.map((row) => (
+                <div key={row.userId} className="flex items-center justify-between gap-3">
+                  <span className="text-slate-300">#{row.rank} {row.displayName}</span>
+                  <span className={row.totalProfitLossPercent >= 0 ? 'text-emerald-300' : 'text-red-300'}>
+                    {row.totalProfitLossPercent.toFixed(2)}%
+                  </span>
+                </div>
+              ))
+            ) : (
+              <p className="text-slate-500">No virtual traders ranked yet.</p>
+            )}
+          </div>
+        </section>
+      </div>
+
+      <section className="rounded-xl border border-white/10 bg-[#050816] p-4 text-xs">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-50">Indices & Sub-Indices</h2>
+            <p className="mt-1 text-[11px] text-slate-400">
+              {indexMeta?.indexSource ? `Index source: ${indexMeta.indexSource.replace(/_/g, ' ')}` : 'Waiting for index data'}
+            </p>
+          </div>
+          <MarketSourceBadge
+            source={(indexMeta?.source as any) || marketOverview?.indexSource || marketOverview?.source}
+            provider={indexMeta?.provider || marketOverview?.indexProvider || marketOverview?.provider || nepseProvider}
+            lastUpdated={marketOverview?.kathmanduTime}
+          />
+        </div>
+        {indices.length ? (
+          <div className="mt-3 grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6">
+            {indices.map((index) => (
+              <div key={index.name} className="rounded-lg border border-white/10 bg-slate-950/50 p-3">
+                <p className="truncate text-[10px] uppercase tracking-wide text-slate-500">{index.name}</p>
+                <p className="mt-1 text-sm font-semibold text-slate-50">{index.value ? index.value.toFixed(2) : 'N/A'}</p>
+                <p className={index.changePercent >= 0 ? 'text-[11px] text-emerald-300' : 'text-[11px] text-red-300'}>
+                  {index.change >= 0 ? '+' : ''}{index.change.toFixed(2)} ({index.changePercent.toFixed(2)}%)
+                </p>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-amber-100">
+            Index data is unavailable from MeroLagani right now. Stock rows and computed breadth are still available.
+          </p>
+        )}
+      </section>
+
+      <section className="rounded-xl border border-white/10 bg-[#050816] p-4 text-xs">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-50">Live Market News</h2>
+            <p className="mt-1 text-[11px] text-slate-400">Latest backend-fetched public market headlines for context.</p>
+          </div>
+          <Link to="/news" className="rounded-lg border border-white/10 px-3 py-2 text-[11px] text-slate-200 hover:border-accent hover:text-accent">
+            View all
+          </Link>
+        </div>
+        {newsPreview.length ? (
+          <div className="mt-3 grid gap-2 md:grid-cols-2 xl:grid-cols-5">
+            {newsPreview.map((item) => (
+              <Link
+                key={`${item.title}-${item.publishedAt}`}
+                to="/news"
+                className="rounded-lg border border-white/10 bg-slate-950/50 p-3 hover:border-accent/60"
+              >
+                <p className="text-[10px] uppercase tracking-wide text-slate-500">{item.source}</p>
+                <p className="mt-1 line-clamp-2 font-semibold text-slate-100">{item.title}</p>
+                <p className="mt-2 line-clamp-2 text-[11px] text-slate-500">{item.summary}</p>
+              </Link>
+            ))}
+          </div>
+        ) : (
+          <p className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-amber-100">
+            Live news temporarily unavailable.
+          </p>
+        )}
+      </section>
 
       <div className="bg-[#050816] border border-white/10 rounded-2xl p-4 md:p-5 space-y-4">
         {/* Tabs + capital input */}

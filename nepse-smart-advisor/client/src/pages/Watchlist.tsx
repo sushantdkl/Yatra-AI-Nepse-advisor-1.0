@@ -4,6 +4,7 @@ import { useMarket } from '../context/MarketContext';
 import { Stock } from '../types';
 import StockCard from '../components/stocks/StockCard';
 import { formatPercent } from '../utils/formatters';
+import { LineChart } from 'lucide-react';
 
 type SortMode = 'RECENT' | 'ALPHA' | 'SIGNAL';
 
@@ -81,8 +82,8 @@ const WatchlistPage: React.FC = () => {
   if (!loading && symbols.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center text-center gap-3 py-10 text-sm">
-        <div className="w-28 h-28 rounded-full bg-white/5 border border-white/10 flex items-center justify-center text-4xl">
-          📈
+        <div className="w-28 h-28 rounded-full bg-white/5 border border-white/10 flex items-center justify-center">
+          <LineChart className="h-10 w-10 text-accent" />
         </div>
         <div className="space-y-1 max-w-xs">
           <div className="font-semibold">Your watchlist is empty</div>

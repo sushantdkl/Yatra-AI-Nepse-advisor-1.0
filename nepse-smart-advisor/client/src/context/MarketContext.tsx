@@ -4,6 +4,52 @@ import { stockAPI, recommendationAPI } from '../services/api';
 import useSocket from '../hooks/useSocket';
 import toast from 'react-hot-toast';
 
+type NepseDataSource = 'live' | 'cached' | 'fallback' | 'unavailable';
+
+const coerceNepseDataSource = (source?: string): NepseDataSource => {
+  if (source === 'live' || source === 'cached' || source === 'fallback' || source === 'unavailable') return source;
+  return 'unavailable';
+};
+
+const getErrorMessage = (error: unknown, fallback: string) => {
+  const anyError = error as any;
+  return anyError?.response?.data?.message || anyError?.message || fallback;
+};
+
+const rowToStock = (row: any): Stock | null => {
+  const symbol = String(row?.symbol || row?.stockSymbol || row?.securitySymbol || '').toUpperCase();
+  if (!symbol) return null;
+  const price = Number(row?.lastUpdatedPrice || row?.lastTradedPrice || row?.ltp || row?.price || 0);
+  const priceChange = Number(row?.change || row?.priceChange || row?.difference || 0);
+  const percentChange = Number(row?.changePercent || row?.percentChange || row?.perChange || 0);
+  const volume = Number(row?.totalVolume || row?.volume || row?.quantity || 0);
+  const turnover = Number(row?.totalTradedValue || row?.turnover || price * volume || 0);
+  const date = row?.lastUpdated || row?.timestamp || new Date().toISOString();
+
+  return {
+    symbol,
+    name: String(row?.companyName || row?.name || symbol),
+    sector: String(row?.sector || 'Others'),
+    isActive: true,
+    currentPrice: price,
+    priceChange,
+    percentChange,
+    volume,
+    latestPrice: {
+      symbol,
+      date,
+      open: Number(row?.open || row?.openPrice || price),
+      high: Number(row?.high || row?.highPrice || price),
+      low: Number(row?.low || row?.lowPrice || price),
+      close: price,
+      volume,
+      turnover,
+      priceChange,
+      percentChange,
+    },
+  };
+};
+
 interface MarketState {
   marketOverview: MarketOverview | null;
   stocks: Stock[];
@@ -13,7 +59,8 @@ interface MarketState {
   livePrices: Record<string, { price: number; change: number; changePercent: number }>;
   loading: boolean;
   error?: string | null;
-  nepseDataSource?: 'live' | 'cached' | 'fallback' | 'unavailable';
+  nepseDataSource?: NepseDataSource;
+  nepseProvider?: string;
   nepseLastUpdate?: string;
 }
 
@@ -33,7 +80,8 @@ type Action =
       type: 'UPDATE_LIVE_PRICES';
       payload: Record<string, { price: number; change: number; changePercent: number }>;
     }
-  | { type: 'SET_NEPSE_DATA_SOURCE'; payload: 'live' | 'cached' | 'fallback' | 'unavailable' }
+  | { type: 'SET_NEPSE_DATA_SOURCE'; payload: NepseDataSource }
+  | { type: 'SET_NEPSE_PROVIDER'; payload?: string }
   | { type: 'SET_NEPSE_LAST_UPDATE'; payload: string };
 
 const initialState: MarketState = {
@@ -46,6 +94,7 @@ const initialState: MarketState = {
   loading: true,
   error: null,
   nepseDataSource: 'unavailable',
+  nepseProvider: undefined,
   nepseLastUpdate: undefined,
 };
 
@@ -71,6 +120,8 @@ function reducer(state: MarketState, action: Action): MarketState {
       return { ...state, livePrices: { ...state.livePrices, ...action.payload } };
     case 'SET_NEPSE_DATA_SOURCE':
       return { ...state, nepseDataSource: action.payload };
+    case 'SET_NEPSE_PROVIDER':
+      return { ...state, nepseProvider: action.payload };
     case 'SET_NEPSE_LAST_UPDATE':
       return { ...state, nepseLastUpdate: action.payload };
     default:
@@ -80,32 +131,65 @@ function reducer(state: MarketState, action: Action): MarketState {
 
 export const MarketProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [state, dispatch] = useReducer(reducer, initialState);
-  const { socket } = useSocket();
+  const { socket, isConnected } = useSocket();
 
   const loadAll = useCallback(async () => {
     dispatch({ type: 'SET_LOADING', payload: true });
     dispatch({ type: 'SET_ERROR', payload: null });
-    try {
-      const [overviewRes, stocksRes, recsRes] = await Promise.all([
-        stockAPI.getMarketOverview(),
-        stockAPI.getAll(),
-        recommendationAPI.getAll(),
-      ]);
+    const [overviewResult, stocksResult, recsResult] = await Promise.allSettled([
+      stockAPI.getMarketOverview(),
+      stockAPI.getAll(),
+      recommendationAPI.getAll(),
+    ]);
+
+    if (overviewResult.status === 'fulfilled') {
+      const overviewRes = overviewResult.value;
       dispatch({ type: 'SET_OVERVIEW', payload: overviewRes });
-      dispatch({ type: 'SET_STOCKS', payload: stocksRes });
-      dispatch({ type: 'SET_RECOMMENDATIONS', payload: recsRes });
-    } catch (err: any) {
-      const message = err?.response?.data?.message || 'Failed to load market data';
-      dispatch({ type: 'SET_ERROR', payload: message });
-      toast.error(message);
-    } finally {
-      dispatch({ type: 'SET_LOADING', payload: false });
+      dispatch({ type: 'SET_NEPSE_DATA_SOURCE', payload: coerceNepseDataSource(overviewRes?.source) });
+      dispatch({ type: 'SET_NEPSE_PROVIDER', payload: overviewRes?.provider });
+      dispatch({
+        type: 'SET_NEPSE_LAST_UPDATE',
+        payload: overviewRes?.kathmanduTime || overviewRes?.lastUpdated || overviewRes?.timestamp || new Date().toISOString(),
+      });
     }
+
+    if (stocksResult.status === 'fulfilled') {
+      dispatch({ type: 'SET_STOCKS', payload: Array.isArray(stocksResult.value) ? stocksResult.value : [] });
+    }
+
+    if (recsResult.status === 'fulfilled') {
+      dispatch({ type: 'SET_RECOMMENDATIONS', payload: Array.isArray(recsResult.value) ? recsResult.value : [] });
+    } else {
+      console.warn('Recommendations failed to load; market data can still render.', recsResult.reason);
+      dispatch({ type: 'SET_RECOMMENDATIONS', payload: [] });
+    }
+
+    const criticalFailures = [overviewResult, stocksResult].filter((result) => result.status === 'rejected');
+    if (criticalFailures.length === 2) {
+      const message = getErrorMessage((criticalFailures[0] as PromiseRejectedResult).reason, 'Backend unavailable. Retrying when the server connects.');
+      dispatch({ type: 'SET_ERROR', payload: message });
+      toast.error(message, { id: 'market-load-error' });
+    } else if (criticalFailures.length === 1) {
+      const message = getErrorMessage((criticalFailures[0] as PromiseRejectedResult).reason, 'Some market data could not be loaded.');
+      dispatch({ type: 'SET_ERROR', payload: message });
+    } else {
+      dispatch({ type: 'SET_ERROR', payload: null });
+    }
+
+    dispatch({ type: 'SET_LOADING', payload: false });
   }, []);
 
   useEffect(() => {
     loadAll();
   }, [loadAll]);
+
+  useEffect(() => {
+    if (!isConnected || state.loading || state.stocks.length) return;
+    const timer = window.setTimeout(() => {
+      void loadAll();
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [isConnected, loadAll, state.loading, state.stocks.length]);
 
   useEffect(() => {
     if (!socket) return;
@@ -198,15 +282,110 @@ export const MarketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const handleNepseLiveUpdate = (payload: any) => {
       if (payload) {
-        dispatch({ type: 'SET_NEPSE_DATA_SOURCE', payload: payload.source || 'live' });
-        dispatch({ type: 'SET_NEPSE_LAST_UPDATE', payload: payload.timestamp });
+        dispatch({ type: 'SET_NEPSE_DATA_SOURCE', payload: coerceNepseDataSource(payload.source) });
+        dispatch({ type: 'SET_NEPSE_PROVIDER', payload: payload.provider });
+        dispatch({
+          type: 'SET_NEPSE_LAST_UPDATE',
+          payload: payload.kathmanduTime || payload.lastUpdated || payload.timestamp || new Date().toISOString(),
+        });
+
+        const socketMarketOpen =
+          typeof payload.apiStatus?.isMarketOpen === 'boolean'
+            ? payload.apiStatus.isMarketOpen
+            : typeof payload.isMarketOpen === 'boolean'
+            ? payload.isMarketOpen
+            : undefined;
+        if (state.marketOverview) {
+          dispatch({
+            type: 'SET_OVERVIEW',
+            payload: {
+              ...state.marketOverview,
+              source: coerceNepseDataSource(payload.source),
+              provider: payload.provider || state.marketOverview.provider,
+              isLive: Boolean(payload.isLive),
+              isMarketOpen: socketMarketOpen ?? state.marketOverview.isMarketOpen,
+              lastUpdated: payload.lastUpdated || state.marketOverview.lastUpdated,
+              kathmanduTime: payload.kathmanduTime || state.marketOverview.kathmanduTime,
+              message: payload.message || state.marketOverview.message,
+            },
+          });
+        }
+
+        const rows = Array.isArray(payload.data) ? payload.data : payload.data?.data;
+        if (Array.isArray(rows) && rows.length) {
+          const marketBySymbol: Record<string, any> = {};
+          rows.forEach((row: any) => {
+            const symbol = String(row.symbol || row.stockSymbol || row.securitySymbol || '').toUpperCase();
+            if (!symbol) return;
+            marketBySymbol[symbol] = row;
+          });
+
+          const existing = state.stocks.length ? state.stocks : rows.map(rowToStock).filter(Boolean) as Stock[];
+          const nextStocks = existing.map((stock) => {
+            const row = marketBySymbol[stock.symbol];
+            if (!row) return stock;
+            const price = Number(row.lastUpdatedPrice || row.lastTradedPrice || row.ltp || row.price || stock.currentPrice || 0);
+            const percentChange = Number(row.changePercent || row.percentChange || row.perChange || stock.percentChange || 0);
+            const priceChange = Number(row.change || row.priceChange || stock.priceChange || 0);
+            const volume = Number(row.totalVolume || row.volume || stock.volume || 0);
+            return {
+              ...stock,
+              currentPrice: price,
+              priceChange,
+              percentChange,
+              volume,
+              latestPrice: {
+                ...(stock.latestPrice || {
+                  symbol: stock.symbol,
+                  date: payload.lastUpdated || payload.timestamp || new Date().toISOString(),
+                  open: price,
+                  high: price,
+                  low: price,
+                  close: price,
+                  volume,
+                  turnover: 0,
+                  priceChange,
+                  percentChange,
+                }),
+                close: price,
+                volume,
+                priceChange,
+                percentChange,
+                date: payload.lastUpdated || payload.timestamp || new Date().toISOString(),
+              },
+            };
+          });
+
+          dispatch({ type: 'SET_STOCKS', payload: nextStocks });
+        }
       }
     };
 
     const handleNepseApiStatus = (payload: any) => {
       if (payload) {
-        const source = payload.isHealthy ? 'live' : payload.source;
+        const source = coerceNepseDataSource(payload.source);
         dispatch({ type: 'SET_NEPSE_DATA_SOURCE', payload: source });
+        dispatch({ type: 'SET_NEPSE_PROVIDER', payload: payload.provider });
+        dispatch({
+          type: 'SET_NEPSE_LAST_UPDATE',
+          payload: payload.kathmanduTime || payload.lastUpdated || payload.timestamp || new Date().toISOString(),
+        });
+
+        if (state.marketOverview && typeof payload.isMarketOpen === 'boolean') {
+          dispatch({
+            type: 'SET_OVERVIEW',
+            payload: {
+              ...state.marketOverview,
+              source,
+              provider: payload.provider || state.marketOverview.provider,
+              isLive: Boolean(payload.isLive),
+              isMarketOpen: payload.isMarketOpen,
+              lastUpdated: payload.lastUpdated || state.marketOverview.lastUpdated,
+              kathmanduTime: payload.kathmanduTime || state.marketOverview.kathmanduTime,
+              message: payload.message || state.marketOverview.message,
+            },
+          });
+        }
 
         // Show toast alerts for API status changes
         if (!payload.isHealthy && payload.source === 'unavailable') {
@@ -215,7 +394,7 @@ export const MarketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             icon: '⚠️',
           });
         } else if (!payload.isHealthy && payload.source === 'fallback') {
-          toast.warning('Using fallback data - live NEPSE API unreachable', {
+          toast('Using fallback data - live NEPSE API unreachable', {
             duration: 4000,
             icon: '📊',
           });
@@ -243,7 +422,7 @@ export const MarketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       socket.off('nepse-live-update', handleNepseLiveUpdate);
       socket.off('nepse-api-status', handleNepseApiStatus);
     };
-  }, [socket, state.stocks, state.recommendations]);
+  }, [socket, state.stocks, state.recommendations, state.marketOverview]);
 
   const value: MarketContextValue = {
     ...state,

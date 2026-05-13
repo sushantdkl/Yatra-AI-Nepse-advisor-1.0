@@ -10,13 +10,22 @@ import {
 	emitAnomalyAlert,
 	emitMarketStatus,
 	emitNewRecommendation,
+	emitNepseLiveUpdate,
 	isMarketOpen,
+	emitTradingUpdates,
 } from '../socket/marketSocket';
 
 export const startScheduler = (io: Server): void => {
-	// Job 1: Every 30 seconds during market hours
-	cron.schedule('*/30 * * * * *', async () => {
+	const marketPollSeconds = Math.max(
+		5,
+		Math.min(59, parseInt(process.env.MARKET_POLL_INTERVAL_SECONDS || process.env.NEPSE_POLL_INTERVAL_SECONDS || '30', 10))
+	);
+
+	// Job 1: Market data polling, default every 30 seconds.
+	cron.schedule(`*/${marketPollSeconds} * * * * *`, async () => {
 		try {
+			await emitNepseLiveUpdate(io);
+			await emitTradingUpdates(io);
 			if (!isMarketOpen()) return;
 			await emitPriceUpdates(io);
 		} catch (err) {

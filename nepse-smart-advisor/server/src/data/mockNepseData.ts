@@ -1,5 +1,5 @@
 // Fallback mock data for NEPSE - Used when live API is unavailable
-// This is for demonstration/testing only - real data comes from https://nepseapi.surajrimal.dev
+// This is for demonstration/testing only - real data should come from the configured provider chain.
 
 export const mockNepseSummary = {
   totalMarketVolume: 10500000,

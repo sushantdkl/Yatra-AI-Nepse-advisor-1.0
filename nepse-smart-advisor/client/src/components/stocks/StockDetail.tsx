@@ -1,490 +1,322 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Heart, HeartOff } from 'lucide-react';
-import { useParams } from 'react-router-dom';
-import stockService from '../../services/stockService';
-import recommendationService from '../../services/recommendationService';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import toast from 'react-hot-toast';
+import { Heart, HeartOff, RefreshCw, ShoppingCart, TrendingDown } from 'lucide-react';
 import { stockAPI, watchlistAPI } from '../../services/api';
-import { Recommendation, Stock, StockPrice, TechnicalIndicators, FundamentalData } from '../../types';
+import { FundamentalData, MarketSourceStatus, Recommendation, Stock, StockPrice, TechnicalIndicators } from '../../types';
 import { useMarket } from '../../context/MarketContext';
-import PriceChart from '../charts/PriceChart';
-import VolumeChart from '../charts/VolumeChart';
-import IndicatorChart from '../charts/IndicatorChart';
-import InstitutionalAlert from './InstitutionalAlert';
-import {
-  formatPrice,
-  formatPercent,
-  formatNumber,
-  formatDate,
-  getSignalColor,
-  getSignalLabel,
-} from '../../utils/formatters';
-import { getBollingerPosition, getMACDSignal, getRSIStatus } from '../../utils/technicalIndicators';
+import { formatNumber, formatPercent, formatPrice } from '../../utils/formatters';
+import MarketSourceBadge from '../ui/MarketSourceBadge';
+import PageHeader from '../ui/PageHeader';
+import StateCard from '../ui/StateCard';
+import BuySellModal from '../trading/BuySellModal';
+import TradingChartPanel from '../charts/TradingChartPanel';
+import MiniSparkline from '../charts/MiniSparkline';
+
+type DetailTab = 'overview' | 'signals' | 'sector';
+
+interface StockResponse {
+  stock: Stock;
+  latestPrice?: StockPrice | null;
+  recommendation?: Recommendation | null;
+  source?: MarketSourceStatus;
+  provider?: string;
+  kathmanduTime?: string;
+  lastUpdated?: string;
+  timestamp?: string;
+}
+
+const insightLabel = (stock: Stock | null, rec: Recommendation | null, technicals: Partial<TechnicalIndicators>) => {
+  const change = stock?.percentChange ?? stock?.latestPrice?.percentChange ?? 0;
+  const rsi = technicals.rsi ?? 50;
+  if (Math.abs(change) >= 3 || rsi >= 75 || rsi <= 25) return 'High volatility';
+  if (change > 0.5 || rec?.signal?.includes('BUY')) return 'Bullish momentum';
+  if (change < -0.5 || rec?.signal?.includes('SELL')) return 'Bearish pressure';
+  if ((stock?.volume ?? stock?.latestPrice?.volume ?? 0) <= 0) return 'Low volume caution';
+  return 'Neutral movement';
+};
 
 const StockDetail: React.FC = () => {
   const { symbol } = useParams();
-  const { livePrices } = useMarket();
-
+  const { stocks, livePrices, nepseDataSource } = useMarket();
   const [stock, setStock] = useState<Stock | null>(null);
   const [prices, setPrices] = useState<StockPrice[]>([]);
-  const [rec, setRec] = useState<Recommendation | null>(null);
+  const [recommendation, setRecommendation] = useState<Recommendation | null>(null);
   const [technicals, setTechnicals] = useState<Partial<TechnicalIndicators>>({});
   const [fundamentals, setFundamentals] = useState<Partial<FundamentalData>>({});
-  const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<'technical' | 'fundamental' | 'institutional'>('technical');
+  const [source, setSource] = useState<MarketSourceStatus>('unavailable');
+  const [provider, setProvider] = useState<string | undefined>();
+  const [lastUpdated, setLastUpdated] = useState<string | undefined>();
   const [inWatchlist, setInWatchlist] = useState(false);
-  const [savingWatchlist, setSavingWatchlist] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [tab, setTab] = useState<DetailTab>('overview');
+  const [modal, setModal] = useState<{ side: 'BUY' | 'SELL' } | null>(null);
+
+  const upperSymbol = symbol?.toUpperCase();
+
+  const load = useCallback(async () => {
+    if (!upperSymbol) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const [detail, priceRows, technicalRes, fundamentalRes, watchlist] = await Promise.all([
+        stockAPI.getBySymbol(upperSymbol) as Promise<StockResponse>,
+        stockAPI.getPrices(upperSymbol, 365).catch(() => []),
+        stockAPI.getTechnicals(upperSymbol).catch(() => ({})),
+        stockAPI.getFundamentals(upperSymbol).catch(() => ({})),
+        watchlistAPI.get().catch(() => []),
+      ]);
+
+      const nextStock = {
+        ...detail.stock,
+        latestPrice: detail.latestPrice || detail.stock.latestPrice || null,
+      };
+
+      setStock(nextStock);
+      setPrices(Array.isArray(priceRows) ? priceRows : []);
+      setRecommendation(detail.recommendation || null);
+      setTechnicals(technicalRes || {});
+      setFundamentals(fundamentalRes?.fundamentals || fundamentalRes || {});
+      setSource(detail.source || nepseDataSource || 'unavailable');
+      setProvider(detail.provider);
+      setLastUpdated(detail.kathmanduTime || detail.lastUpdated || detail.timestamp);
+      setInWatchlist(
+        Array.isArray(watchlist) && watchlist.some((item: any) => item.symbol === upperSymbol)
+      );
+    } catch (err: any) {
+      setError(err?.response?.data?.message || 'Unable to load stock detail');
+    } finally {
+      setLoading(false);
+    }
+  }, [upperSymbol, nepseDataSource]);
 
   useEffect(() => {
-    if (!symbol) return;
-    const load = async () => {
-      setLoading(true);
-      try {
-        const [{ stock, recommendation: stockRec }, prices, technicalResp, fundamentalResp, watchlist] =
-          await Promise.all([
-            stockService.getStock(symbol),
-            stockService.getPrices(symbol, 180),
-            stockAPI.getTechnicals(symbol),
-            stockAPI.getFundamentals(symbol),
-            watchlistAPI.get().catch(() => [] as any),
-          ] as any);
-
-        setStock(stock);
-        setPrices(prices || []);
-        setRec(stockRec || null);
-        setTechnicals(technicalResp || {});
-        setFundamentals(fundamentalResp?.fundamentals || fundamentalResp || {});
-
-        if (Array.isArray(watchlist)) {
-          setInWatchlist(watchlist.some((s: Stock) => s.symbol === stock.symbol));
-        }
-      } finally {
-        setLoading(false);
-      }
-    };
-    load();
-  }, [symbol]);
+    void load();
+  }, [load]);
 
   const live = stock ? livePrices[stock.symbol] : undefined;
-  const currentPrice = stock
-    ? live?.price ?? stock.currentPrice ?? stock.latestPrice?.close ?? rec?.currentPrice ?? 0
-    : 0;
-  const changePct = stock ? live?.changePercent ?? stock.percentChange ?? 0 : 0;
+  const currentPrice = live?.price ?? stock?.currentPrice ?? stock?.latestPrice?.close ?? recommendation?.currentPrice ?? 0;
+  const changePct = live?.changePercent ?? stock?.percentChange ?? stock?.latestPrice?.percentChange ?? 0;
+  const latest = prices[prices.length - 1] || stock?.latestPrice || null;
+  const previousClose = latest?.close && latest?.priceChange != null ? latest.close - latest.priceChange : currentPrice - (stock?.priceChange || 0);
+  const yearHigh = prices.length ? Math.max(...prices.map((item) => item.high || item.close || 0).filter((value) => value > 0)) : 0;
+  const yearLow = prices.length ? Math.min(...prices.map((item) => item.low || item.close || 0).filter((value) => value > 0)) : 0;
+  const formatMaybePrice = (value?: number | null) => (value && Number.isFinite(value) && value > 0 ? formatPrice(value) : 'N/A');
+  const formatMaybeNumber = (value?: number | null) => (value && Number.isFinite(value) && value > 0 ? value.toFixed(2) : 'N/A');
+  const related = useMemo(
+    () => stocks.filter((item) => item.sector === stock?.sector && item.symbol !== stock?.symbol).slice(0, 5),
+    [stocks, stock?.sector, stock?.symbol]
+  );
+  const insight = useMemo(() => insightLabel(stock, recommendation, technicals), [stock, recommendation, technicals]);
 
-  const handleToggleWatchlist = async () => {
-    if (!stock || !symbol) return;
-    setSavingWatchlist(true);
+  const chartStock = stock
+    ? {
+        ...stock,
+        currentPrice,
+        percentChange: changePct,
+        volume: stock.volume ?? stock.latestPrice?.volume ?? latest?.volume ?? 0,
+      }
+    : null;
+
+  const toggleWatchlist = async () => {
+    if (!upperSymbol) return;
     try {
       if (inWatchlist) {
-        await watchlistAPI.remove(symbol);
+        await watchlistAPI.remove(upperSymbol);
         setInWatchlist(false);
+        toast.success(`${upperSymbol} removed from watchlist`);
       } else {
-        await watchlistAPI.add(symbol);
+        await watchlistAPI.add(upperSymbol);
         setInWatchlist(true);
+        toast.success(`${upperSymbol} added to watchlist`);
       }
-    } finally {
-      setSavingWatchlist(false);
+    } catch {
+      toast.error('Unable to update watchlist');
     }
   };
 
-  const rsiStatus = getRSIStatus(technicals.rsi ?? 50);
-  const macdSignal = getMACDSignal(technicals.macd ?? 0, technicals.macdSignal ?? 0);
-  const bollingerPosition = getBollingerPosition(
-    currentPrice,
-    technicals.bollingerUpper ?? 0,
-    technicals.bollingerLower ?? 0
-  );
+  if (loading) return <div className="h-96 rounded-xl bg-white/5 animate-pulse" />;
 
-  const institutionalPercent = useMemo(() => {
-    if (!rec?.institutionalActivity) return 0;
-    // Frontend-only approximation; real value should come from backend when available
-    return Math.min(40 + (rec.confidenceScore || 0) / 3, 90);
-  }, [rec]);
-
-  if (loading || !stock) {
-    return <div className="h-72 bg-white/5 rounded-xl animate-pulse" />;
+  if (error || !stock) {
+    return (
+      <StateCard
+        tone="error"
+        title="Stock detail unavailable"
+        message={error || 'This stock could not be loaded safely.'}
+        onAction={() => void load()}
+      />
+    );
   }
 
   return (
-    <div className="space-y-4">
-      {/* Top header */}
-      <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-semibold">{stock.name}</h1>
-            <span className="px-2 py-0.5 rounded-full border border-white/10 text-xs text-gray-300">
-              {stock.symbol}
-            </span>
+    <div className="space-y-5">
+      <PageHeader
+        eyebrow="Market / Stock Detail"
+        title={`${stock.symbol} - ${stock.name}`}
+        subtitle={`${stock.sector || 'Unknown sector'} stock detail with Yatra technical chart, AI insight, and virtual trading actions.`}
+        actions={
+          <>
+            <MarketSourceBadge source={source} provider={provider} lastUpdated={lastUpdated} />
+            <button
+              onClick={() => void load()}
+              className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-white/10 px-3 text-xs text-slate-300 hover:bg-white/5 focus:outline-none focus:ring-2 focus:ring-accent"
+              aria-label="Refresh stock detail"
+            >
+              <RefreshCw className="h-4 w-4" />
+              Refresh
+            </button>
+          </>
+        }
+      />
+
+      <section className="grid grid-cols-2 gap-3 lg:grid-cols-6">
+        {[
+          { label: 'LTP', value: formatPrice(currentPrice), className: 'text-slate-50' },
+          { label: 'Change', value: formatPercent(changePct), className: changePct >= 0 ? 'text-emerald-300' : 'text-red-300' },
+          { label: 'Volume', value: stock.volume || latest?.volume ? formatNumber(stock.volume ?? latest?.volume ?? 0) : 'N/A', className: 'text-slate-50' },
+          { label: 'Open', value: formatMaybePrice(latest?.open), className: 'text-slate-50' },
+          { label: 'High / Low', value: `${formatMaybePrice(latest?.high)} / ${formatMaybePrice(latest?.low)}`, className: 'text-slate-50' },
+          { label: 'AI Insight', value: insight, className: 'text-sky-300' },
+        ].map((item) => (
+          <div key={item.label} className="rounded-xl border border-white/10 bg-[#050816] p-3">
+            <p className="text-[11px] text-slate-500">{item.label}</p>
+            <p className={`mt-1 text-sm font-semibold ${item.className}`}>{item.value}</p>
           </div>
-          <div className="flex flex-wrap items-center gap-2 text-xs text-gray-400">
-            <span className="px-2 py-0.5 rounded-full bg-white/5 border border-white/10">
-              {stock.sector}
-            </span>
-          </div>
-        </div>
-        <div className="flex flex-col items-start sm:items-end gap-2 min-w-[240px]">
-          <div className="flex items-end gap-3">
-            <div>
-              <div className="text-2xl font-semibold">{formatPrice(currentPrice)}</div>
-              <div
-                className={`text-xs ${
-                  changePct > 0
-                    ? 'text-emerald-400'
-                    : changePct < 0
-                    ? 'text-red-400'
-                    : 'text-gray-300'
-                }`}
-              >
-                {formatPercent(changePct)} today
-              </div>
-            </div>
-            {rec && (
-              <div className="px-3 py-1 rounded-full text-[11px] font-semibold flex items-center gap-2 border border-white/10">
-                <span className={`px-2 py-0.5 rounded-full ${getSignalColor(rec.signal)}`}>
-                  {getSignalLabel(rec.signal)}
-                </span>
-                <span className="text-gray-300">{rec.confidenceScore.toFixed(0)}% confidence</span>
-              </div>
-            )}
-          </div>
-          <button
-            onClick={handleToggleWatchlist}
-            disabled={savingWatchlist}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-white/10 text-xs hover:border-accent/70 disabled:opacity-60"
-          >
-            {inWatchlist ? (
-              <>
-                <HeartOff className="h-3.5 w-3.5" />
-                <span>Remove from watchlist</span>
-              </>
-            ) : (
-              <>
-                <Heart className="h-3.5 w-3.5" />
-                <span>Add to watchlist</span>
-              </>
-            )}
-          </button>
-        </div>
+        ))}
+      </section>
+
+      <div className="flex flex-wrap gap-2">
+        <button
+          onClick={() => setModal({ side: 'BUY' })}
+          className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-emerald-500 px-3 text-xs font-semibold text-slate-950 hover:bg-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-300"
+        >
+          <ShoppingCart className="h-4 w-4" />
+          Buy
+        </button>
+        <button
+          onClick={() => setModal({ side: 'SELL' })}
+          className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-red-500 px-3 text-xs font-semibold text-white hover:bg-red-400 focus:outline-none focus:ring-2 focus:ring-red-300"
+        >
+          <TrendingDown className="h-4 w-4" />
+          Sell
+        </button>
+        <button
+          onClick={() => void toggleWatchlist()}
+          className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-white/10 px-3 text-xs text-slate-300 hover:bg-white/5 focus:outline-none focus:ring-2 focus:ring-accent"
+        >
+          {inWatchlist ? <HeartOff className="h-4 w-4" /> : <Heart className="h-4 w-4" />}
+          {inWatchlist ? 'Remove Watchlist' : 'Add Watchlist'}
+        </button>
       </div>
 
-      {/* Main layout */}
-      <div className="flex flex-col lg:flex-row gap-4 items-start">
-        <div className="w-full lg:w-2/3 min-w-0">
-          <PriceChart prices={prices} />
-          <VolumeChart prices={prices} />
-          <IndicatorChart prices={prices} indicators={technicals as TechnicalIndicators} />
+      <TradingChartPanel
+        stock={chartStock}
+        prices={prices}
+        recommendation={recommendation}
+        technicals={technicals}
+        source={source}
+        provider={provider}
+        lastUpdated={lastUpdated}
+      />
+
+      <section className="rounded-xl border border-white/10 bg-[#050816]">
+        <div className="flex overflow-x-auto border-b border-white/10 text-xs">
+          {[
+            { id: 'overview', label: 'Overview' },
+            { id: 'signals', label: 'AI Signals' },
+            { id: 'sector', label: 'Related Sector' },
+          ].map((item) => (
+            <button
+              key={item.id}
+              onClick={() => setTab(item.id as DetailTab)}
+              className={`min-h-10 min-w-28 border-b-2 px-3 font-semibold focus:outline-none focus:ring-2 focus:ring-accent ${
+                tab === item.id ? 'border-accent text-accent' : 'border-transparent text-slate-400'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
         </div>
-
-        <div className="w-full lg:w-1/3 min-w-0 flex flex-col gap-3">
-          {/* Tabs */}
-          <div className="bg-[#050B12] border border-white/10 rounded-xl">
-            <div className="flex text-xs border-b border-white/10">
-              {[
-                { id: 'technical', label: 'Technical' },
-                { id: 'fundamental', label: 'Fundamental' },
-                { id: 'institutional', label: 'Institutional' },
-              ].map((t) => (
-                <button
-                  key={t.id}
-                  onClick={() => setTab(t.id as any)}
-                  className={`flex-1 px-3 py-2 text-center border-b-2 text-[11px] font-medium transition-colors ${
-                    tab === t.id
-                      ? 'border-accent text-accent'
-                      : 'border-transparent text-gray-400 hover:text-gray-200'
-                  }`}
-                >
-                  {t.label}
-                </button>
-              ))}
+        <div className="p-4">
+          {tab === 'overview' && (
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              <InfoRow label="P/E" value={formatMaybeNumber(fundamentals.pe)} />
+              <InfoRow label="EPS" value={formatMaybeNumber(fundamentals.eps)} />
+              <InfoRow label="Dividend Yield" value={fundamentals.dividendYield ? formatPercent(fundamentals.dividendYield) : 'N/A'} />
+              <InfoRow label="Book Value" value={formatMaybePrice(fundamentals.bookValue)} />
+              <InfoRow label="PBV" value={fundamentals.bookValue && currentPrice ? (currentPrice / fundamentals.bookValue).toFixed(2) : 'N/A'} />
+              <InfoRow label="Previous Close" value={formatMaybePrice(previousClose)} />
+              <InfoRow label="Open" value={formatMaybePrice(latest?.open)} />
+              <InfoRow label="High" value={formatMaybePrice(latest?.high)} />
+              <InfoRow label="Low" value={formatMaybePrice(latest?.low)} />
+              <InfoRow label="52-Week High / Low" value={yearHigh && yearLow ? `${formatPrice(yearHigh)} / ${formatPrice(yearLow)}` : 'N/A'} />
+              <InfoRow label="Last traded time" value={lastUpdated || latest?.date || 'N/A'} />
             </div>
-
-            <div className="p-3 space-y-3 text-xs">
-              {tab === 'technical' && (
-                <>
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-gray-400">RSI</span>
-                      <span className="font-semibold">{(technicals.rsi ?? 0).toFixed(1)}</span>
-                    </div>
-                    <div className="h-2 rounded-full bg-white/5 overflow-hidden">
-                      <div
-                        className="h-full bg-gradient-to-r from-emerald-400 via-amber-400 to-red-500"
-                        style={{ width: `${Math.min(100, Math.max(0, technicals.rsi ?? 0))}%` }}
-                      />
-                    </div>
-                    <div className="text-[11px] text-gray-400">
-                      {rsiStatus === 'Oversold' && 'Oversold - Potential buy opportunity.'}
-                      {rsiStatus === 'Neutral' && 'Neutral momentum zone.'}
-                      {rsiStatus === 'Overbought' && 'Overbought - Risk of pullback.'}
-                    </div>
-                  </div>
-
-                  <div className="space-y-1">
-                    <div className="flex justify-between">
-                      <span className="text-gray-400">MACD signal</span>
-                      <span className="font-semibold">{macdSignal} crossover</span>
-                    </div>
-                    <div className="text-[11px] text-gray-400">
-                      {macdSignal === 'Bullish' && 'MACD above signal line - positive momentum.'}
-                      {macdSignal === 'Bearish' && 'MACD below signal line - negative momentum.'}
-                      {macdSignal === 'Neutral' && 'MACD and signal line are balanced.'}
-                    </div>
-                  </div>
-
-                  <div className="space-y-1">
-                    <div className="flex justify-between">
-                      <span className="text-gray-400">Moving averages</span>
-                      <span className="font-semibold">
-                        MA50 {formatPrice(technicals.ma50 ?? currentPrice)} · MA200 {formatPrice(
-                          technicals.ma200 ?? currentPrice
-                        )}
-                      </span>
-                    </div>
-                    <div className="text-[11px] text-gray-400">
-                      {currentPrice >= (technicals.ma50 ?? currentPrice) &&
-                      currentPrice >= (technicals.ma200 ?? currentPrice)
-                        ? 'Price above MA50 and MA200 - Uptrend.'
-                        : 'Price below key moving averages - Weak momentum.'}
-                    </div>
-                  </div>
-
-                  <div className="space-y-1">
-                    <div className="flex justify-between">
-                      <span className="text-gray-400">Bollinger Bands</span>
-                      <span className="font-semibold">{bollingerPosition} band zone</span>
-                    </div>
-                    <div className="text-[11px] text-gray-400">
-                      {bollingerPosition === 'Lower' &&
-                        'Price near lower band - potential support and value zone.'}
-                      {bollingerPosition === 'Middle' &&
-                        'Price around middle band - within normal volatility range.'}
-                      {bollingerPosition === 'Upper' &&
-                        'Price near upper band - stretched move, watch for reversal.'}
-                    </div>
-                  </div>
-
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-gray-400">Technical score</span>
-                      <span className="text-lg font-semibold">{(rec?.technicalScore ?? 0).toFixed(0)}</span>
-                    </div>
-                    <div className="relative h-16 flex items-center justify-center">
-                      <div className="absolute inset-0 flex items-center justify-center">
-                        <span className="text-xs text-gray-400">Composite score</span>
-                      </div>
-                      <svg viewBox="0 0 36 36" className="w-16 h-16">
-                        <path
-                          className="text-white/10"
-                          stroke="currentColor"
-                          strokeWidth="3.5"
-                          fill="none"
-                          d="M18 2a16 16 0 1 1-0.01 0z"
-                        />
-                        <path
-                          className="text-accent"
-                          stroke="currentColor"
-                          strokeWidth="3.5"
-                          strokeLinecap="round"
-                          fill="none"
-                          strokeDasharray={`${(rec?.technicalScore ?? 0) * 1.13}, 113`}
-                          d="M18 2a16 16 0 1 1-0.01 0z"
-                        />
-                      </svg>
-                    </div>
-                  </div>
-                </>
-              )}
-
-              {tab === 'fundamental' && (
-                <>
-                  <div className="space-y-2">
-                    <div className="flex justify-between">
-                      <span className="text-gray-400">P/E Ratio</span>
-                      <span className="font-semibold">{(fundamentals.pe ?? 0).toFixed(1)}</span>
-                    </div>
-                    <div className="h-1.5 rounded-full bg-white/5 overflow-hidden">
-                      <div
-                        className="h-full bg-accent"
-                        style={{ width: `${Math.min(100, (fundamentals.pe ?? 0) * 3)}%` }}
-                      />
-                    </div>
-                    <div className="text-[11px] text-gray-400">
-                      Sector average: {(fundamentals.sectorAvgPE ?? 0).toFixed(1)}
-                    </div>
-                  </div>
-
-                  <div className="flex justify-between text-xs">
-                    <div className="space-y-1">
-                      <div className="text-gray-400">EPS</div>
-                      <div
-                        className={`font-semibold ${
-                          (fundamentals.eps ?? 0) >= 0 ? 'text-emerald-400' : 'text-red-400'
-                        }`}
-                      >
-                        {(fundamentals.eps ?? 0).toFixed(2)}
-                      </div>
-                    </div>
-                    <div className="space-y-1">
-                      <div className="text-gray-400">Dividend yield</div>
-                      <div className="font-semibold">
-                        {formatPercent(fundamentals.dividendYield ?? 0)}
-                      </div>
-                      <div className="text-[11px] text-gray-400">
-                        {fundamentals.dividendYield &&
-                        fundamentals.sectorAvgPE &&
-                        fundamentals.dividendYield > fundamentals.sectorAvgPE
-                          ? 'Above sector average'
-                          : 'Around sector average'}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="space-y-1">
-                    <div className="flex justify-between">
-                      <span className="text-gray-400">Book value vs. price</span>
-                      <span className="font-semibold">
-                        BV {formatPrice(fundamentals.bookValue ?? 0)}
-                      </span>
-                    </div>
-                    <div className="text-[11px] text-gray-400">
-                      {fundamentals.bookValue &&
-                      fundamentals.bookValue > 0 &&
-                      currentPrice < fundamentals.bookValue
-                        ? 'Trades below book value - potential value play.'
-                        : 'Trades above book value - market pricing in growth.'}
-                    </div>
-                  </div>
-
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-gray-400">Fundamental score</span>
-                      <span className="text-lg font-semibold">{(rec?.fundamentalScore ?? 0).toFixed(0)}</span>
-                    </div>
-                    <div className="h-2 rounded-full bg-white/5 overflow-hidden">
-                      <div
-                        className="h-full bg-gradient-to-r from-red-500 via-amber-400 to-emerald-400"
-                        style={{ width: `${Math.min(100, rec?.fundamentalScore ?? 0)}%` }}
-                      />
-                    </div>
-                  </div>
-                </>
-              )}
-
-              {tab === 'institutional' && (
-                <>
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between">
-                      <span className="text-gray-400">Institutional activity</span>
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
-                          rec?.institutionalActivity
-                            ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-400/40'
-                            : 'bg-slate-800 text-slate-200 border border-slate-600/60'
-                        }`}
-                      >
-                        {rec?.institutionalActivity ? 'Detected' : 'Not detected'}
-                      </span>
-                    </div>
-                    <div className="text-[11px] text-gray-400">
-                      We scan recent floorsheet data and broker codes to infer whether strong institutional flows are
-                      present in this counter.
-                    </div>
-                  </div>
-
-                  <div className="space-y-2 mt-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-gray-400">% of volume from institutions (est.)</span>
-                      <span className="font-semibold">{formatPercent(institutionalPercent)}</span>
-                    </div>
-                    <div className="h-1.5 rounded-full bg-white/5 overflow-hidden">
-                      <div
-                        className="h-full bg-amber-400"
-                        style={{ width: `${Math.min(100, institutionalPercent)}%` }}
-                      />
-                    </div>
-                  </div>
-
-                  {rec?.generatedAt && (
-                    <div className="space-y-1 mt-2">
-                      <div className="flex items-center justify-between">
-                        <span className="text-gray-400">Last institutional signal</span>
-                        <span className="font-semibold">{formatDate(rec.generatedAt)}</span>
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="mt-2 text-[11px] text-amber-300/90 bg-amber-900/20 border border-amber-500/30 rounded-lg px-2 py-1.5">
-                    Significant institutional accumulation may precede larger moves. Use this alongside technical and
-                    fundamental context before taking any position.
-                  </div>
-                </>
-              )}
+          )}
+          {tab === 'signals' && (
+            <div className="space-y-3 text-sm">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <InfoRow label="Confidence" value={`${(recommendation?.confidenceScore ?? 0).toFixed(0)}%`} />
+                <InfoRow label="Risk Score" value={`${(recommendation?.riskScore ?? Math.max(0, 100 - (recommendation?.confidenceScore ?? 0))).toFixed(0)}%`} />
+                <InfoRow label="Signal" value={recommendation?.signal?.replace('_', ' ') || 'HOLD'} />
+              </div>
+              <p className="rounded-lg border border-white/10 bg-slate-950/60 p-3 text-xs leading-relaxed text-slate-300">
+                {recommendation?.reasoning || 'Yatra has not generated a detailed recommendation for this symbol yet.'}
+              </p>
+              <p className="text-[11px] text-slate-500">Educational insight only, not financial advice.</p>
             </div>
-          </div>
-
-          {/* Recommendation summary card */}
-          {rec && (
-            <div className="bg-[#050B12] border border-white/10 rounded-xl p-3 space-y-2 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="text-gray-400">Recommendation</span>
-                <span
-                  className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${getSignalColor(rec.signal)}`}
-                >
-                  {getSignalLabel(rec.signal)}
-                </span>
-              </div>
-              <div className="flex justify-between text-[11px] text-gray-300">
-                <span>Current: {formatPrice(rec.currentPrice)}</span>
-                <span>Target: {formatPrice(rec.targetPrice)}</span>
-              </div>
-              <div className="space-y-1">
-                <div className="flex justify-between text-[11px] text-gray-400">
-                  <span>Confidence</span>
-                  <span>{rec.confidenceScore.toFixed(0)}%</span>
-                </div>
-                <div className="h-1.5 rounded-full bg-white/5 overflow-hidden">
-                  <div
-                    className="h-full bg-accent"
-                    style={{ width: `${Math.min(100, rec.confidenceScore)}%` }}
-                  />
-                </div>
-              </div>
-              <p className="text-[11px] text-gray-300 line-clamp-4">{rec.reasoning}</p>
-              <div className="text-[10px] text-gray-500 mt-1">
-                Generated {formatDate(rec.generatedAt)}
-              </div>
+          )}
+          {tab === 'sector' && (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {related.map((item) => {
+                const values = [
+                  item.latestPrice?.open ?? item.currentPrice ?? 0,
+                  item.latestPrice?.low ?? item.currentPrice ?? 0,
+                  item.currentPrice ?? item.latestPrice?.close ?? 0,
+                  item.latestPrice?.high ?? item.currentPrice ?? 0,
+                ].filter((value) => value > 0);
+                return (
+                  <Link
+                    key={item.symbol}
+                    to={`/stocks/${item.symbol}`}
+                    className="rounded-xl border border-white/10 bg-slate-950/50 p-3 hover:border-accent/60 focus:outline-none focus:ring-2 focus:ring-accent"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <p className="font-semibold text-slate-100">{item.symbol}</p>
+                        <p className="line-clamp-1 text-[11px] text-slate-500">{item.name}</p>
+                      </div>
+                      <span className={(item.percentChange ?? 0) >= 0 ? 'text-xs text-emerald-300' : 'text-xs text-red-300'}>
+                        {formatPercent(item.percentChange ?? 0)}
+                      </span>
+                    </div>
+                    <MiniSparkline values={values.length ? values : [0]} positive={(item.percentChange ?? 0) >= 0} />
+                  </Link>
+                );
+              })}
+              {!related.length && <StateCard title="No related stocks" message="No other stocks are available for this sector yet." />}
             </div>
           )}
         </div>
-      </div>
+      </section>
 
-      {/* Bottom recommendation detail full width */}
-      {rec && (
-        <div className="bg-[#050B12] border border-white/10 rounded-xl p-4 space-y-3 text-xs mt-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="space-y-0.5">
-              <div className="font-semibold text-sm">Full recommendation</div>
-              <div className="text-[11px] text-gray-400">
-                Combined view of technicals, fundamentals and institutional flows.
-              </div>
-            </div>
-            <div className="flex items-center gap-4 text-[11px] text-gray-300">
-              <span>Technical: {(rec.technicalScore ?? 0).toFixed(0)}</span>
-              <span>Fundamental: {(rec.fundamentalScore ?? 0).toFixed(0)}</span>
-            </div>
-          </div>
-          <div className="h-1.5 rounded-full bg-white/5 overflow-hidden">
-            <div
-              className="h-full bg-gradient-to-r from-emerald-400 via-amber-400 to-red-500"
-              style={{ width: `${Math.min(100, rec.confidenceScore)}%` }}
-            />
-          </div>
-          <p className="text-[11px] text-gray-200 whitespace-pre-line">{rec.reasoning}</p>
-        </div>
-      )}
-
-      <InstitutionalAlert symbol={stock.symbol} />
+      <BuySellModal
+        open={Boolean(modal)}
+        stock={chartStock}
+        side={modal?.side || 'BUY'}
+        onClose={() => setModal(null)}
+        onCompleted={() => void load()}
+      />
     </div>
   );
 };
+
+const InfoRow: React.FC<{ label: string; value: string }> = ({ label, value }) => (
+  <div className="rounded-lg border border-white/10 bg-slate-950/60 p-3">
+    <p className="text-[11px] text-slate-500">{label}</p>
+    <p className="mt-1 text-sm font-semibold text-slate-100">{value}</p>
+  </div>
+);
 
 export default StockDetail;
